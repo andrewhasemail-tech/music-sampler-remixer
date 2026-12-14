@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Test songs and separated stems
+test-audio/
+
+# Made by the app
+/cache/
+/exports/
+/logs/
+
+# Downloaded model weights
+.cache/
+models/
+checkpoints/
+*.th
+*.safetensors
