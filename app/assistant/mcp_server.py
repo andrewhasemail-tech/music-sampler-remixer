@@ -18,6 +18,14 @@ Format = Literal["MP3", "WAV", "FLAC", "OGG Vorbis", "M4A (AAC)", "Opus", "AIFF"
 server = MCPServer("remixer")
 
 
+def given(**values):
+    return {name: value for name, value in values.items() if value is not None}
+
+
+def percent(value):
+    return None if value is None else value / 100
+
+
 def call(tool, **arguments):
     request = {"token": os.environ["REMIXER_TOKEN"], "tool": tool, "arguments": arguments}
     try:
@@ -33,8 +41,8 @@ def call(tool, **arguments):
 
 @server.tool(structured_output=False)
 def get_state() -> str:
-    """Get the open song, its length, playback position, and every stem's volume, mute, solo,
-    effects and export choice. The user can change controls at any time, so check first."""
+    """Get the Stem Lab: the open song, its length, playback position, and every stem's volume,
+    mute, solo, effects and export choice. Also says which view the user is looking at. The user can change controls at any time, so check first."""
     return call("get_state")
 
 
@@ -80,12 +88,10 @@ def set_effect(
     it. Trim end 0 means the end of the song. With loop on, the section repeats through the song.
     The sound updates a few seconds after the change.
     """
-    values = {
-        "gain_db": gain_db, "pitch": pitch_semitones, "tempo": tempo, "low_db": low_eq_db,
-        "high_db": high_eq_db, "reverb": None if reverb_percent is None else reverb_percent / 100,
-        "trim_start": trim_start_seconds, "trim_end": trim_end_seconds, "loop": loop}
-    return call("set_effect", stem=stem, tempo_all_stems=tempo_all_stems,
-                changes={name: value for name, value in values.items() if value is not None})
+    return call("set_effect", stem=stem, tempo_all_stems=tempo_all_stems, changes=given(
+        gain_db=gain_db, pitch=pitch_semitones, tempo=tempo, low_db=low_eq_db, high_db=high_eq_db,
+        reverb=percent(reverb_percent), trim_start=trim_start_seconds, trim_end=trim_end_seconds,
+        loop=loop))
 
 
 @server.tool(structured_output=False)
@@ -103,7 +109,7 @@ def set_export_selection(stems: list[Stem]) -> str:
 
 @server.tool(structured_output=False)
 def playback(action: Literal["play", "pause", "stop", "seek"], seconds: float = 0) -> str:
-    """Control playback. `seconds` is where to go when the action is seek."""
+    """Control playback of the song in the Stem Lab. `seconds` is where to go when the action is seek."""
     return call("playback", action=action, seconds=seconds)
 
 
@@ -120,10 +126,113 @@ def export(
     quality: Literal["High", "Standard", "Small file"] = "High",
     separate_files: bool = False,
 ) -> str:
-    """Save the stems chosen for export, as one mix or as separate files, in the app's exports
+    """Save the Stem Lab's stems chosen for export, as one mix or as separate files, in the app's exports
     folder. Existing files are never replaced. Effects and volume are included; mute and solo are
     not. Only call this after the user has agreed to what will be exported."""
     return call("export", format=format, quality=quality, separate_files=separate_files)
+
+
+@server.tool(structured_output=False)
+def get_mixer() -> str:
+    """Get the Mixer: every track with its id, name, volume, pan, mute, solo, effects and clips,
+    the master settings, tempo in BPM, length and playback. Check it before changing the mix."""
+    return call("get_mixer")
+
+
+@server.tool(structured_output=False)
+def send_to_mixer(stems: list[Stem], track: str | None = None) -> str:
+    """Add stems from the Stem Lab to the Mixer as they sound now, each on a new track. Give a
+    track id to put them on that track instead, after its other clips if they would overlap."""
+    return call("send_to_mixer", stems=stems, track=track)
+
+
+@server.tool(structured_output=False)
+def set_track(
+    track: str,
+    name: str | None = None,
+    volume_percent: int | None = None,
+    pan: int | None = None,
+    muted: bool | None = None,
+    solo: bool | None = None,
+) -> str:
+    """Change a mixer track, given its id such as "t1". volume_percent 0 to 150; pan -100 (left)
+    to 100 (right). Here, unlike in the Stem Lab, mute and solo do affect the exported mix."""
+    return call("set_track", track=track, changes=given(
+        name=name, volume=percent(volume_percent), pan=percent(pan), muted=muted, solo=solo))
+
+
+@server.tool(structured_output=False)
+def set_track_effects(
+    track: str,
+    gain_db: int | None = None,
+    pitch_semitones: int | None = None,
+    tempo: float | None = None,
+    low_eq_db: int | None = None,
+    high_eq_db: int | None = None,
+    reverb_percent: int | None = None,
+) -> str:
+    """Change the effects on one mixer track. The ranges are the same as for set_effect. Tempo
+    applies to this track only, so use it to match tracks from songs with different speeds.
+    A pitch or tempo change on a long track can take half a minute to be heard."""
+    return call("set_track_effects", track=track, changes=given(
+        gain_db=gain_db, pitch=pitch_semitones, tempo=tempo, low_db=low_eq_db, high_db=high_eq_db,
+        reverb=percent(reverb_percent)))
+
+
+@server.tool(structured_output=False)
+def delete_track(track: str) -> str:
+    """Delete a mixer track and its clips. It can be undone."""
+    return call("delete_track", track=track)
+
+
+@server.tool(structured_output=False)
+def edit_clip(
+    clip: str,
+    action: Literal["move", "trim_start", "trim_end", "split", "duplicate", "delete"],
+    seconds: float | None = None,
+) -> str:
+    """Edit a clip in the Mixer, given its id such as "c1". `seconds` is a time on the mixer's
+    timeline: where the clip should begin (move), where its left or right edge should be
+    (trim_start, trim_end) or where to cut it (split). A duplicate goes right after the clip."""
+    return call("edit_clip", clip=clip, action=action, seconds=seconds)
+
+
+@server.tool(structured_output=False)
+def set_master(
+    volume_percent: int | None = None,
+    low_eq_db: int | None = None,
+    high_eq_db: int | None = None,
+    compressor_percent: int | None = None,
+    reverb_percent: int | None = None,
+    limiter: bool | None = None,
+) -> str:
+    """Change the master, which affects the whole mix. Volume 0 to 150, EQ -18 to 18, compressor
+    and reverb 0 to 100. The limiter prevents distortion and is normally on."""
+    return call("set_master", changes=given(
+        volume=percent(volume_percent), low_db=low_eq_db, high_db=high_eq_db,
+        compressor=percent(compressor_percent), reverb=percent(reverb_percent), limiter=limiter))
+
+
+@server.tool(structured_output=False)
+def mixer_playback(action: Literal["play", "pause", "stop", "seek"], seconds: float = 0) -> str:
+    """Control playback of the mix. `seconds` is where to go when the action is seek."""
+    return call("mixer_playback", action=action, seconds=seconds)
+
+
+@server.tool(structured_output=False)
+def undo_mixer(action: Literal["undo", "redo"] = "undo") -> str:
+    """Undo or redo the last change in the Mixer, including changes the user made."""
+    return call("undo_mixer", action=action)
+
+
+@server.tool(structured_output=False)
+def export_mix(
+    format: Format = "MP3",
+    quality: Literal["High", "Standard", "Small file"] = "High",
+) -> str:
+    """Save the whole mix, with master effects, in the app's exports folder. Muted tracks are left
+    out. Existing files are never replaced. Only call this after the user has agreed to it."""
+    return call("export_mix", format=format, quality=quality)
 
 
 if __name__ == "__main__":

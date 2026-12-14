@@ -13,17 +13,88 @@ from dataclasses import asdict, replace
 from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QHostAddress, QTcpServer
 
-from app.engine import exporting, io
+from app.engine import exporting, io, project as edits
 from app.engine.effects import StemSettings
 from app.engine.mixer import channel_gains
 from app.engine.separation import PROJECT
-from app.ui.effects_panel import SLIDERS
+from app.ui.effects_panel import MASTER_SLIDERS, SLIDERS
 
-RANGES = {field: (low / scale, high / scale, scale) for field, _, low, high, scale, _ in SLIDERS}
+
+def _ranges(specs):
+    return {field: (low / scale, high / scale, scale) for field, _, low, high, scale, _ in specs}
+
+
+RANGES = _ranges(SLIDERS)
+MASTER_RANGES = {**_ranges(MASTER_SLIDERS), "volume": (0, 1.5, 100)}
+TRACK_RANGES = {"volume": (0, 1.5, 100), "pan": (-1, 1, 100)}
+
+INSTANT = ("get_state", "set_volume", "set_mute", "set_solo", "set_effect", "reset_effects",
+           "set_export_selection", "playback", "separate", "get_mixer", "set_track",
+           "set_track_effects", "delete_track", "edit_clip", "set_master", "mixer_playback",
+           "undo_mixer")
+SLOW = ("export", "send_to_mixer", "export_mix")  # these answer later
 
 
 class ToolError(Exception):
     """Explains to Claude why something could not be done."""
+
+
+def _checked(changes, ranges):
+    """Round values to what the sliders can show, refusing any outside their range."""
+    result = dict(changes)
+    for field, value in changes.items():
+        if field in ranges:
+            low, high, scale = ranges[field]
+            if not low <= value <= high:
+                raise ToolError(f"{field} must be from {low:g} to {high:g}.")
+            result[field] = round(value * scale) / scale
+    return result
+
+
+def _free_path(name, extension):
+    """A path in the exports folder that replaces nothing."""
+    folder = PROJECT / "exports"
+    folder.mkdir(exist_ok=True)
+    path, number = folder / f"{name}{extension}", 1
+    while path.exists():
+        number += 1
+        path = folder / f"{name} ({number}){extension}"
+    return path
+
+
+def _check_format(format, quality):
+    if format not in io.FORMATS:
+        raise ToolError(f"Unknown format {format}.")
+    extension, qualities = io.FORMATS[format]
+    if quality not in qualities:
+        raise ToolError(f"{format} quality must be one of: {', '.join(qualities)}.")
+    return extension
+
+
+def _saved(reply):
+    return lambda files: reply({
+        "saved_in": str(PROJECT / "exports"),
+        "files": [{"name": path.name, "seconds": round(info["duration"], 1),
+                   "megabytes": round(info["size"] / 1048576, 1)}
+                  for path, info in files.items()]})
+
+
+def _play(player, action, seconds):
+    if action == "play":
+        try:
+            player.play()
+        except Exception as error:
+            raise ToolError(f"Could not play sound: {error}")
+    elif action == "pause":
+        player.pause()
+    elif action == "stop":
+        player.stop()
+    elif action == "seek":
+        player.seek(seconds * io.SAMPLE_RATE)
+    else:
+        raise ToolError(f"Unknown action {action}.")
+    return {"playing": player.playing,
+            "position_seconds": round(player.position / io.SAMPLE_RATE, 1)}
 
 
 class Tools:
@@ -33,10 +104,9 @@ class Tools:
     def call(self, name, arguments, reply):
         """Run a tool. `reply` is called with the result, possibly later."""
         try:
-            if name == "export":
-                self._export(reply, **arguments)
-            elif name in ("get_state", "set_volume", "set_mute", "set_solo", "set_effect",
-                          "reset_effects", "set_export_selection", "playback", "separate"):
+            if name in SLOW:
+                getattr(self, name)(reply, **arguments)
+            elif name in INSTANT:
                 reply(getattr(self, name)(**arguments))
             else:
                 raise ToolError(f"There is no tool called {name}.")
@@ -52,13 +122,18 @@ class Tools:
                             "Open a song and separate it first.")
         if stem not in self._window.stems:
             raise ToolError(f"There is no stem called {stem}.")
+        self._window.show_page("lab")  # so the user sees the controls move
         return self._window.rows[stem]
 
     def get_state(self):
         window = self._window
+        shown = {"view_on_screen": "Mixer" if window.page == "mixer" else "Stem Lab",
+                 "mixer_tracks": len(window.mixer.project.tracks)}
         if window.song is None:
-            return {"song": None, "note": "No song is open. The user can open one with Open song."}
+            return {**shown, "song": None, "note": "No song is open in the Stem Lab. The user can "
+                                                   "open one there with Open song."}
         state = {
+            **shown,
             "song": window.song.stem,
             "split_into_stems": bool(window.stems),
             "separating_now": window.separating,
@@ -96,12 +171,7 @@ class Tools:
 
     def set_effect(self, stem, changes, tempo_all_stems=True):
         self._row(stem)
-        for field, value in changes.items():
-            if field in RANGES:
-                low, high, scale = RANGES[field]
-                if not low <= value <= high:
-                    raise ToolError(f"{field} must be from {low:g} to {high:g}.")
-                changes[field] = round(value * scale) / scale
+        changes = _checked(changes, RANGES)
         settings = replace(self._window.settings[stem], **changes)
         duration = len(self._window.stems[stem]) / io.SAMPLE_RATE
         end = settings.trim_end or duration
@@ -121,28 +191,14 @@ class Tools:
         for stem in stems:
             self._row(stem)
         for name in self._window.stems:
-            self._window.rows[name].set_export(name in stems)
+            self._window.channels[name].export = name in stems
         return {"export": exporting.chosen(self._window.channels)}
 
     def playback(self, action, seconds=0):
         player = self._window.player
         if not player.tracks:
             raise ToolError("No song is open.")
-        if action == "play":
-            try:
-                player.play()
-            except Exception as error:
-                raise ToolError(f"Could not play sound: {error}")
-        elif action == "pause":
-            player.pause()
-        elif action == "stop":
-            player.stop()
-        elif action == "seek":
-            player.seek(seconds * io.SAMPLE_RATE)
-        else:
-            raise ToolError(f"Unknown action {action}.")
-        return {"playing": player.playing,
-                "position_seconds": round(player.position / io.SAMPLE_RATE, 1)}
+        return _play(player, action, seconds)
 
     def separate(self):
         window = self._window
@@ -156,7 +212,7 @@ class Tools:
         minutes = 2.3 * window.player.length / io.SAMPLE_RATE / 60
         return {"started": True, "estimated_minutes": round(minutes, 1)}
 
-    def _export(self, reply, format="MP3", quality="High", separate_files=False):
+    def export(self, reply, format="MP3", quality="High", separate_files=False):
         window = self._window
         if not window.stems:
             raise ToolError("No split song is open.")
@@ -164,12 +220,7 @@ class Tools:
             raise ToolError("The app is busy. Try again in a moment.")
         if not exporting.chosen(window.channels):
             raise ToolError("No stems are chosen for export.")
-        if format not in io.FORMATS:
-            raise ToolError(f"Unknown format {format}.")
-        extension, qualities = io.FORMATS[format]
-        if quality not in qualities:
-            raise ToolError(f"{format} quality must be one of: {', '.join(qualities)}.")
-
+        extension = _check_format(format, quality)
         folder = PROJECT / "exports"
         folder.mkdir(exist_ok=True)
         name, number = window.song.stem, 1
@@ -186,12 +237,125 @@ class Tools:
 
         window.export_to(
             folder if separate_files else paths[0], format, quality, separate_files, song_name=name,
-            on_done=lambda files: reply({
-                "saved_in": str(folder),
-                "files": [{"name": path.name, "seconds": round(info["duration"], 1),
-                           "megabytes": round(info["size"] / 1048576, 1)}
-                          for path, info in files.items()]}),
+            on_done=_saved(reply), on_failed=lambda message: reply({"error": message}))
+
+    # ---- the mixer ----
+
+    def _edit(self, project, track=None, clip=None):
+        mixer = self._window.mixer
+        mixer.edit(project)
+        mixer.select(track, clip)
+        self._window.show_page("mixer")
+
+    def _track(self, track):
+        for item in self._window.mixer.project.tracks:
+            if item.id == track:
+                return item
+        raise ToolError(f"There is no mixer track {track}. Call get_mixer for the track ids.")
+
+    def _describe_track(self, track):
+        return {
+            "id": track.id, "name": track.name, "volume_percent": round(track.volume * 100),
+            "pan": round(track.pan * 100), "muted": track.muted, "solo": track.solo,
+            "effects": {name: getattr(track.effects, name) for name in RANGES},
+            "clips": [{"id": clip.id, "start_seconds": round(clip.start, 2),
+                       "end_seconds": round(track.clip_end(clip), 2)} for clip in track.clips]}
+
+    def get_mixer(self):
+        mixer = self._window.mixer
+        project = mixer.project
+        return {
+            "mix_name": mixer.name, "unsaved_changes": mixer.unsaved,
+            "length_seconds": round(project.end, 1),
+            "position_seconds": round(mixer.player.position / io.SAMPLE_RATE, 1),
+            "playing": mixer.player.playing, "still_preparing_sound": mixer.rendering,
+            "bpm": round(project.bpm, 2) or None, "loop_seconds": project.loop,
+            "tracks": [self._describe_track(track) for track in project.tracks],
+            "master": asdict(project.master)}
+
+    def send_to_mixer(self, reply, stems, track=None):
+        if not stems:
+            raise ToolError("Say which stems to send.")
+        for stem in stems:
+            self._row(stem)
+        if track is not None:
+            self._track(track)
+        self._window.send_to_mixer(
+            list(dict.fromkeys(stems)), track, on_done=lambda: reply(self.get_mixer()),
             on_failed=lambda message: reply({"error": message}))
+
+    def set_track(self, track, changes):
+        self._track(track)
+        changes = _checked(changes, TRACK_RANGES)
+        if "name" in changes:
+            changes["name"] = changes["name"].strip()[:120]
+            if not changes["name"]:
+                raise ToolError("The name can't be empty.")
+        self._edit(edits.change_track(self._window.mixer.project, track, **changes), track)
+        return self._describe_track(self._track(track))
+
+    def set_track_effects(self, track, changes):
+        effects = replace(self._track(track).effects, **_checked(changes, RANGES))
+        self._edit(edits.set_effects(self._window.mixer.project, track, effects), track)
+        return self._describe_track(self._track(track))
+
+    def delete_track(self, track):
+        name = self._track(track).name
+        self._edit(edits.delete_track(self._window.mixer.project, track))
+        return {"deleted": name, "note": "undo_mixer brings it back."}
+
+    def edit_clip(self, clip, action, seconds=None):
+        project = self._window.mixer.project
+        try:
+            track, _ = project.find(clip)
+        except KeyError:
+            raise ToolError(f"There is no clip {clip}. Call get_mixer for the clip ids.")
+        timed = {"move": edits.move_clip, "trim_start": edits.trim_clip_start,
+                 "trim_end": edits.trim_clip_end, "split": edits.split_clip}
+        selected = clip
+        if action in timed:
+            if seconds is None or seconds < 0:
+                raise ToolError("Give the time on the timeline in seconds, 0 or later.")
+            result = timed[action](project, clip, seconds)
+            if action == "split" and result is project:
+                raise ToolError("That time is not inside the clip.")
+        elif action == "duplicate":
+            result, selected = edits.duplicate_clip(project, clip)
+        elif action == "delete":
+            result, selected = edits.delete_clip(project, clip), None
+        else:
+            raise ToolError(f"Unknown action {action}.")
+        self._edit(result, track.id, selected)
+        return self._describe_track(self._track(track.id))
+
+    def set_master(self, changes):
+        project = self._window.mixer.project
+        master = replace(project.master, **_checked(changes, MASTER_RANGES))
+        self._edit(replace(project, master=master))
+        return asdict(master)
+
+    def mixer_playback(self, action, seconds=0):
+        if not self._window.mixer.project.end:
+            raise ToolError("The mix is empty.")
+        return _play(self._window.mixer.player, action, seconds)
+
+    def undo_mixer(self, action="undo"):
+        mixer = self._window.mixer
+        if not (mixer.can_undo if action == "undo" else mixer.can_redo):
+            raise ToolError(f"There is nothing to {action}.")
+        mixer.undo() if action == "undo" else mixer.redo()
+        self._window.show_page("mixer")
+        return self.get_mixer()
+
+    def export_mix(self, reply, format="MP3", quality="High"):
+        mixer = self._window.mixer
+        if not mixer.project.end:
+            raise ToolError("The mix is empty.")
+        if mixer.exporting:
+            raise ToolError("The mix is already being exported.")
+        path = _free_path(exporting.safe_name(mixer.name), _check_format(format, quality))
+        mixer.export(path, format, quality, _saved(reply),
+                     lambda message: reply({"error": message}))
 
 
 class Bridge(QObject):

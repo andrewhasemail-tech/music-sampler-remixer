@@ -1,11 +1,14 @@
-"""Effect controls for the selected stem."""
+"""Effect controls for a stem, a mixer track or the master."""
+
+from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider,
-    QVBoxLayout)
+    QCheckBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
 
 from app.engine.effects import StemSettings
+from app.engine.project import Master
+from app.ui.controls import SliderGrid
 from app.ui.style import STEM_COLORS
 
 # field, label, slider range, slider units per 1.0, how to show the value
@@ -17,39 +20,50 @@ SLIDERS = (
     ("high_db", "High EQ", -18, 18, 1, "{:+.0f} dB"),
     ("reverb", "Reverb", 0, 100, 100, "{:.0%}"),
 )
+MASTER_SLIDERS = (
+    ("low_db", "Low EQ", -18, 18, 1, "{:+.0f} dB"),
+    ("high_db", "High EQ", -18, 18, 1, "{:+.0f} dB"),
+    ("compressor", "Compressor", 0, 100, 100, "{:.0%}"),
+    ("reverb", "Reverb", 0, 100, 100, "{:.0%}"),
+)
+TITLE_WIDTH = 230
 
 
-class EffectsPanel(QFrame):
-    changed = Signal(object)  # StemSettings
+class Panel(QFrame):
+    """A title, a Reset button and some sliders."""
 
-    def __init__(self):
+    changed = Signal(object)
+
+    def __init__(self, specs):
         super().__init__(objectName="card")
-        self._sliders = {}
-        self._loading = False
-
         self._title = QLabel("Effects", objectName="heading")
         self._reset = QPushButton("Reset")
         self._reset.clicked.connect(self._on_reset)
         header = QHBoxLayout()
         header.addWidget(self._title, 1)
         header.addWidget(self._reset)
+        self._grid = SliderGrid(specs)
+        self._grid.changed.connect(self._emit)
+        self._sliders = self._grid.sliders
+        self._layout = QVBoxLayout(self)
+        self._layout.setContentsMargins(14, 12, 14, 12)
+        self._layout.setSpacing(10)
+        self._layout.addLayout(header)
+        self._layout.addWidget(self._grid)
 
-        grid = QGridLayout()
-        grid.setVerticalSpacing(9)
-        for row, (field, label, low, high, scale, text) in enumerate(SLIDERS):
-            slider = QSlider(Qt.Orientation.Horizontal, minimum=low, maximum=high)
-            slider.setAccessibleName(label)
-            value = QLabel(objectName="hint")
-            value.setFixedWidth(48)
-            value.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            slider.valueChanged.connect(
-                lambda number, v=value, s=scale, t=text: v.setText(t.format(number / s)))
-            slider.valueChanged.connect(self._emit)
-            self._sliders[field] = (slider, scale)
-            grid.addWidget(QLabel(label), row, 0)
-            grid.addWidget(slider, row, 1)
-            grid.addWidget(value, row, 2)
+    def _set_title(self, text, color=None):
+        self._title.setStyleSheet(f"color: {color}" if color else "")
+        self._title.setToolTip(text)
+        self._title.setText(self._title.fontMetrics().elidedText(
+            text, Qt.TextElideMode.ElideRight, TITLE_WIDTH))
 
+
+class EffectsPanel(Panel):
+    """Effects for one stem in the Stem Lab."""
+
+    def __init__(self):
+        super().__init__(SLIDERS)
+        self._loading = False
         self.link_tempo = QCheckBox("Tempo changes all stems")
         self.link_tempo.setChecked(True)
         self.link_tempo.setToolTip("Turn off to change one stem's speed. It will drift out of time.")
@@ -63,15 +77,9 @@ class EffectsPanel(QFrame):
         trim.addWidget(self._end, 1)
         self._loop = QCheckBox("Loop this section through the song")
         self._loop.toggled.connect(self._emit)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.setSpacing(10)
-        layout.addLayout(header)
-        layout.addLayout(grid)
-        layout.addWidget(self.link_tempo)
-        layout.addLayout(trim)
-        layout.addWidget(self._loop)
+        self._layout.addWidget(self.link_tempo)
+        self._layout.addLayout(trim)
+        self._layout.addWidget(self._loop)
         self.clear()
 
     def _seconds_box(self, name):
@@ -85,22 +93,18 @@ class EffectsPanel(QFrame):
     def clear(self):
         self._show(StemSettings(), 0)
         self.link_tempo.setChecked(True)
-        self._title.setText("Effects")
-        self._title.setStyleSheet("")
+        self._set_title("Effects")
         self.setEnabled(False)
 
     def show_stem(self, name, settings, duration):
         self._duration = duration
-        self._title.setText(f"{name.capitalize()} effects")
-        self._title.setStyleSheet(f"color: {STEM_COLORS[name]}")
+        self._set_title(f"{name.capitalize()} effects", STEM_COLORS[name])
         self.setEnabled(True)
         self._show(settings, duration)
 
     def _show(self, settings, duration):
         self._loading = True
-        for (field, (slider, scale)), spec in zip(self._sliders.items(), SLIDERS):
-            slider.setValue(round(getattr(settings, field) * scale))
-            slider.valueChanged.emit(slider.value())  # refresh the text even if unchanged
+        self._grid.show_values(settings)
         for box in (self._start, self._end):
             box.setRange(0, duration)
         self._start.setValue(settings.trim_start)
@@ -109,10 +113,9 @@ class EffectsPanel(QFrame):
         self._loading = False
 
     def _settings(self):
-        values = {field: slider.value() / scale for field, (slider, scale) in self._sliders.items()}
         at_end = self._end.value() >= self._end.maximum()
         return StemSettings(
-            **values, trim_start=self._start.value(),
+            **self._grid.values(), trim_start=self._start.value(),
             trim_end=0.0 if at_end else self._end.value(), loop=self._loop.isChecked())
 
     def _emit(self):
@@ -122,3 +125,47 @@ class EffectsPanel(QFrame):
     def _on_reset(self):
         self._show(StemSettings(), self._duration)
         self._emit()
+
+
+class TrackPanel(Panel):
+    """Effects for one mixer track."""
+
+    def __init__(self):
+        super().__init__(SLIDERS)
+
+    def show_track(self, track):
+        self._set_title(track.name, track.color)
+        self._grid.show_values(track.effects)
+
+    def _emit(self):
+        self.changed.emit(StemSettings(**self._grid.values()))
+
+    def _on_reset(self):
+        self._grid.show_values(StemSettings())
+        self._emit()
+
+
+class MasterPanel(Panel):
+    """Effects for the whole mix."""
+
+    def __init__(self):
+        super().__init__(MASTER_SLIDERS)
+        self._set_title("Master effects")
+        self._master = Master()
+        self._limiter = QCheckBox("Limiter (prevents distortion)")
+        self._limiter.toggled.connect(self._emit)
+        self._layout.addWidget(self._limiter)
+
+    def show_master(self, master):
+        self._master = master
+        self._grid.show_values(master)
+        self._limiter.blockSignals(True)
+        self._limiter.setChecked(master.limiter)
+        self._limiter.blockSignals(False)
+
+    def _emit(self):
+        self.changed.emit(replace(
+            self._master, **self._grid.values(), limiter=self._limiter.isChecked()))
+
+    def _on_reset(self):
+        self.changed.emit(Master(volume=self._master.volume))

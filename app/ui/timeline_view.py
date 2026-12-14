@@ -1,0 +1,284 @@
+"""The mixer's timeline: a ruler and the clips, drawn by hand so it stays quick."""
+
+import math
+
+import numpy as np
+from PySide6.QtCore import QLineF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import QWidget
+
+from app.engine import project as edits
+from app.engine.io import SAMPLE_RATE
+
+ROW = 92        # height of a track
+EDGE = 8        # how close to a clip's end counts as grabbing its edge
+TITLE = 18      # height of a clip's name
+BACKGROUND, LINE = QColor("#171a20"), QColor("#262b35")
+BEAT, BAR = QColor("#222731"), QColor("#323947")
+
+
+class View:
+    """Which part of the timeline is showing. Shared by the ruler and the clips."""
+
+    def __init__(self):
+        self.scale = 8.0   # pixels per second
+        self.scroll = 0.0  # seconds at the left edge
+
+    def x(self, seconds):
+        return (seconds - self.scroll) * self.scale
+
+    def seconds(self, x):
+        return self.scroll + x / self.scale
+
+
+def beat_lines(project, view, width):
+    """Yield (x, starts a bar) for the beats on show, leaving out ones too close to tell apart."""
+    if project.bpm <= 0:
+        return
+    beat = 60 / project.bpm
+    step = 1
+    while beat * step * view.scale < 9:
+        step *= 4
+    first = project.beat_offset % beat
+    index = max(0, math.ceil((view.scroll - first) / beat / step)) * step
+    while (x := view.x(first + index * beat)) <= width:
+        yield x, index % (4 * step) == 0
+        index += step
+
+
+class Ruler(QWidget):
+    seek = Signal(float)
+    loop_chosen = Signal(float, float)
+
+    def __init__(self, session, view):
+        super().__init__()
+        self._session, self._view = session, view
+        self._pressed = None
+        self._loop = None  # being dragged
+        self.setFixedHeight(30)
+        self.setToolTip("Click to move the playhead. Drag to choose a section to loop.")
+
+    def paintEvent(self, _event):
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), BACKGROUND)
+        view, project = self._view, self._session.project
+        loop = self._loop or (project.loop_start, project.loop_end)
+        if loop[1] > loop[0]:
+            color = QColor("#e0b03c" if project.loop_on or self._loop else "#6b7486")
+            color.setAlpha(90)
+            painter.fillRect(QRectF(view.x(loop[0]), 0, (loop[1] - loop[0]) * view.scale, 30), color)
+        step = next((s for s in (0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300)
+                     if s * view.scale >= 62), 600)
+        time = math.floor(view.scroll / step) * step
+        while (x := view.x(time)) <= self.width():
+            painter.setPen(QColor("#4a5160"))
+            painter.drawLine(QLineF(x, 20, x, 30))
+            painter.setPen(QColor("#8b93a1"))
+            label = f"{int(time) // 60}:{time % 60:04.1f}" if step < 1 else \
+                f"{int(time) // 60}:{int(time) % 60:02d}"
+            painter.drawText(QRectF(x + 4, 4, 70, 18), label)
+            time = round(time + step, 3)
+        x = view.x(self._session.player.position / SAMPLE_RATE)
+        marker = QPainterPath()
+        marker.moveTo(x - 6, 18)
+        marker.lineTo(x + 6, 18)
+        marker.lineTo(x, 30)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillPath(marker, QColor("#ffffff"))
+
+    def _time(self, event):
+        return edits.snap_time(self._session.project, self._view.seconds(event.position().x()))
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._pressed = event.position().x()
+
+    def mouseMoveEvent(self, event):
+        if self._pressed is not None and abs(event.position().x() - self._pressed) > 5:
+            start = edits.snap_time(self._session.project, self._view.seconds(self._pressed))
+            self._loop = tuple(sorted((start, self._time(event))))
+            self.update()
+
+    def mouseReleaseEvent(self, event):
+        if self._pressed is None:
+            return
+        loop, self._loop, self._pressed = self._loop, None, None
+        if loop and loop[1] - loop[0] >= edits.SHORTEST:
+            self.loop_chosen.emit(*loop)
+        else:
+            self.seek.emit(max(0.0, self._view.seconds(event.position().x())))
+        self.update()
+
+
+class Timeline(QWidget):
+    seek = Signal(float)
+    zoom = Signal(float, float)  # factor, x to stay put
+    scrolled = Signal(float)     # pixels
+
+    def __init__(self, session, view):
+        super().__init__()
+        self._session, self._view = session, view
+        self._drag = None      # (what, clip id, seconds between the clip's start and the mouse)
+        self._preview = None   # the project as it would be if the drag ended now
+        self._moved = False
+        self._playhead = 0.0
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # clicking here ends typing elsewhere
+
+    # ---- drawing ----
+
+    @property
+    def _project(self):
+        return self._preview or self._session.project
+
+    def move_playhead(self):
+        """Redraw only the strips where the playhead was and now is."""
+        for moment in (self._playhead, self._session.player.position / SAMPLE_RATE):
+            self.update(int(self._view.x(moment)) - 2, 0, 5, self.height())
+            self._playhead = moment
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        area = event.rect()
+        painter.fillRect(area, BACKGROUND)
+        project = self._project
+        for x, bar in beat_lines(project, self._view, area.right() + 1):
+            if x >= area.left() - 1:
+                painter.setPen(BAR if bar else BEAT)
+                painter.drawLine(QLineF(x, area.top(), x, area.bottom() + 1))
+        for index, track in enumerate(project.tracks):
+            top = index * ROW
+            if top > area.bottom() or top + ROW < area.top():
+                continue
+            if track.id == self._session.selected_track:
+                painter.fillRect(QRectF(area.left(), top, area.width(), ROW), QColor(255, 255, 255, 10))
+            for clip in track.clips:
+                self._draw_clip(painter, area, track, clip, top)
+            painter.setPen(LINE)
+            painter.drawLine(QLineF(area.left(), top + ROW - 0.5, area.right() + 1, top + ROW - 0.5))
+        loop = project.loop
+        if loop:
+            painter.fillRect(QRectF(self._view.x(loop[0]), 0, (loop[1] - loop[0]) * self._view.scale,
+                                    self.height()), QColor(224, 176, 60, 18))
+        painter.setPen(QPen(QColor("#ffffff"), 1))
+        x = round(self._view.x(self._session.player.position / SAMPLE_RATE)) + 0.5
+        painter.drawLine(QLineF(x, area.top(), x, area.bottom() + 1))
+
+    def _draw_clip(self, painter, area, track, clip, top):
+        view = self._view
+        box = QRectF(view.x(clip.start), top + 4,
+                     max(2.0, (track.clip_end(clip) - clip.start) * view.scale), ROW - 9)
+        if not box.intersects(QRectF(area)):
+            return
+        selected = clip.id == self._session.selected_clip
+        color = QColor(track.color)
+        body = QColor(color)
+        body.setAlpha(75 if selected else 45)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 5, 5)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.fillPath(shape, body)
+        painter.setPen(QPen(QColor("#ffffff") if selected else color, 1.6 if selected else 1))
+        painter.drawPath(shape)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setClipRect(box.intersected(QRectF(area)), Qt.ClipOperation.IntersectClip)
+
+        shown = QRectF(box.left(), box.top(), box.width(), TITLE)
+        shown.setLeft(max(box.left(), 0) + 7)  # keep the name in view when scrolled
+        made = self._session.rendered_clip(track, clip)
+        note = "" if made else "  (sound not found)" if clip.file in self._session.missing \
+            else "  (preparing…)"
+        painter.setPen(QColor("#e6e8ec"))
+        painter.drawText(shown, Qt.AlignmentFlag.AlignVCenter, track.name + note)
+        if made:
+            painter.setPen(color)
+            painter.drawLines(self._wave(made, track, clip, box, area))
+        painter.restore()
+
+    def _wave(self, made, track, clip, box, area):
+        left = max(int(box.left()), area.left())
+        right = min(int(box.right()), area.right() + 1)
+        if right <= left:
+            return []
+        edges = np.arange(left, right + 1)
+        times = (self._view.scroll + edges / self._view.scale - clip.start
+                 + (clip.offset - made.start) / track.effects.tempo)
+        bins = (times * SAMPLE_RATE / 256).astype(int).clip(0, len(made.peaks) - 1)
+        levels = np.maximum.reduceat(made.peaks, bins)[:-1]
+        middle, half = box.top() + TITLE + (ROW - 9 - TITLE) / 2, (ROW - 15 - TITLE) / 2
+        heights = levels / max(float(made.peaks.max()), 0.02) * half
+        return [QLineF(x + 0.5, middle - height, x + 0.5, middle + height)
+                for x, height in zip(edges[:-1].tolist(), heights.tolist())]
+
+    # ---- mouse ----
+
+    def _hit(self, position):
+        """Return (track, clip, what), where what is "start", "end" or "move"."""
+        index = int(position.y() // ROW)
+        tracks = self._project.tracks
+        if not 0 <= index < len(tracks):
+            return None, None, None
+        track, x = tracks[index], position.x()
+        for clip in reversed(track.clips):
+            left, right = self._view.x(clip.start), self._view.x(track.clip_end(clip))
+            if left - 3 <= x <= right + 3:
+                edge = min(EDGE, (right - left) / 4)
+                what = "start" if x < left + edge else "end" if x > right - edge else "move"
+                if clip.file in self._session.missing:
+                    what = "move"
+                return track, clip, what
+        return track, None, None
+
+    def mousePressEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        track, clip, what = self._hit(event.position())
+        if track is not None:
+            self._session.select(track.id, clip.id if clip else None)
+        if clip is None:
+            self.seek.emit(max(0.0, self._view.seconds(event.position().x())))
+            return
+        self._drag = (what, clip.id, self._view.seconds(event.position().x()) - clip.start)
+        self._pressed, self._moved = event.position().x(), False
+
+    def mouseMoveEvent(self, event):
+        if self._drag is None:
+            what = self._hit(event.position())[2]
+            self.setCursor({"start": Qt.CursorShape.SizeHorCursor, "end": Qt.CursorShape.SizeHorCursor,
+                            "move": Qt.CursorShape.OpenHandCursor}.get(what, Qt.CursorShape.ArrowCursor))
+            return
+        if not self._moved and abs(event.position().x() - self._pressed) < 4:
+            return  # a click, not a drag
+        self._moved = True
+        self._preview = self._dragged(event.position().x())
+        self.update()
+
+    def _dragged(self, x):
+        project = self._session.project
+        what, clip_id, grab = self._drag
+        time = self._view.seconds(x)
+        if not any(clip.id == clip_id for track in project.tracks for clip in track.clips):
+            return project  # the assistant deleted it during the drag
+        if what == "move":
+            return edits.move_clip(project, clip_id, edits.snap_time(project, time - grab))
+        change = edits.trim_clip_start if what == "start" else edits.trim_clip_end
+        return change(project, clip_id, edits.snap_time(project, time))
+
+    def mouseReleaseEvent(self, event):
+        if self._drag is None:
+            return
+        result = self._dragged(event.position().x()) if self._moved else None
+        self._drag = self._preview = None
+        if result:
+            self._session.edit(result)
+        self.update()
+
+    def wheelEvent(self, event):
+        steps = event.angleDelta().y() / 120 or event.angleDelta().x() / 120
+        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.zoom.emit(1.25 ** steps, event.position().x())
+        elif event.modifiers() & Qt.KeyboardModifier.ShiftModifier or event.angleDelta().x():
+            self.scrolled.emit(-steps * 80)
+        else:
+            event.ignore()  # scroll the list of tracks

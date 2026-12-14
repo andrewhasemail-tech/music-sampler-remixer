@@ -25,6 +25,16 @@ ACTIVITY = {
     "playback": "Controlling playback…",
     "separate": "Starting separation…",
     "export": "Exporting…",
+    "get_mixer": "Looking at your mix…",
+    "send_to_mixer": "Sending to the Mixer…",
+    "set_track": "Changing a track…",
+    "set_track_effects": "Changing a track's effects…",
+    "delete_track": "Deleting a track…",
+    "edit_clip": "Editing a clip…",
+    "set_master": "Changing the master…",
+    "mixer_playback": "Controlling playback…",
+    "undo_mixer": "Undoing…",
+    "export_mix": "Exporting the mix…",
 }
 
 NOTICES = {

@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["REMIXER_PROJECTS"] = tempfile.mkdtemp(prefix="remixer-projects-")  # not the real ones
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -174,6 +175,53 @@ def main():
     assert window.settings["bass"] == StemSettings(tempo=1.25)
     print("PASS  exports are real, and never replace a file")
 
+    # ---- the mixer ----
+    mixer = window.mixer
+    results = with_tools([
+        ("get_mixer", {}), ("export_mix", {}), ("mixer_playback", {"action": "play"}),
+        ("undo_mixer", {}), ("send_to_mixer", {"stems": ["drums", "bass"]}),
+        ("set_track", {"track": "t2", "name": "Deep bass", "volume_percent": 80, "pan": -25}),
+        ("set_track_effects", {"track": "t2", "pitch_semitones": -3, "reverb_percent": 10}),
+        ("edit_clip", {"clip": "c1", "action": "move", "seconds": 2}),
+        ("edit_clip", {"clip": "c1", "action": "split", "seconds": 4}),
+        ("edit_clip", {"clip": "c1", "action": "duplicate"}),
+        ("set_master", {"volume_percent": 90, "compressor_percent": 40, "limiter": False}),
+        ("mixer_playback", {"action": "seek", "seconds": 3}),
+        ("get_mixer", {}),
+    ])["results"]
+    assert results[0]["tracks"] == [] and all("error" in r for r in results[1:4]), results
+    assert not any("error" in r for r in results[4:]), results
+    mix = results[-1]
+    drums, bass = mix["tracks"]
+    assert bass["name"] == "Deep bass" and (bass["volume_percent"], bass["pan"]) == (80, -25)
+    assert bass["effects"]["pitch"] == -3 and bass["effects"]["reverb"] == 0.1
+    assert [clip["start_seconds"] for clip in drums["clips"]] == [2, 4, 8.4], drums
+    assert mix["master"]["compressor"] == 0.4 and not mix["master"]["limiter"]
+    assert mix["position_seconds"] == 3 and window.page == "mixer"
+    assert window.mixer_view._headers["t2"].volume.value() == 80
+    assert not window._master_panel._limiter.isChecked()
+    project = mixer.project
+    results = with_tools([
+        ("set_track", {"track": "t9", "volume_percent": 50}),
+        ("set_track", {"track": "t2", "pan": 300}),
+        ("set_track_effects", {"track": "t2", "tempo": 9}),
+        ("edit_clip", {"clip": "c1", "action": "split", "seconds": 60}),
+        ("edit_clip", {"clip": "c1", "action": "move"}),
+        ("set_master", {"volume_percent": 900}),
+    ])["results"]
+    assert all("error" in result for result in results) and mixer.project is project, results
+    results = with_tools([
+        ("export_mix", {"format": "WAV"}), ("export_mix", {"format": "WAV"}),
+        ("delete_track", {"track": "t1"}), ("undo_mixer", {}), ("undo_mixer", {"action": "redo"}),
+    ])["results"]
+    assert not any("error" in result for result in results), results
+    mixes = [ROOT / "exports" / result["files"][0]["name"] for result in results[:2]]
+    made += mixes
+    assert len(set(mixes)) == 2
+    assert all(abs(io.probe(path)["duration"] - project.end) < 0.01 for path in mixes)
+    assert len(results[3]["tracks"]) == 2 and len(results[4]["tracks"]) == 1 and not boxes
+    print("PASS  mixer: send, edit, undo and export, refusing what's impossible")
+
     for line in (b'{"token": "wrong", "tool": "set_volume", "arguments": {"stem": "bass", "percent": 1}}\n',
                  b"GET / HTTP/1.1\r\n", b"[]\n"):
         stranger = socket.create_connection(("127.0.0.1", bridge.port))
@@ -256,11 +304,22 @@ def main():
         print("Claude:", panel._reply_text)
         assert window.settings["bass"].pitch == 0 and window.channels["drums"].volume == 0.5
         print("PASS  live: Claude changed the app and remembered the conversation")
+        mixer.new()
+        panel.ask("send the drums and bass to the mixer, pan the bass a little to the left and "
+                  "make the drums start 2 seconds in")
+        wait(lambda: not panel.conversation.busy)
+        print("Claude:", panel._reply_text)
+        drums, bass = mixer.project.tracks
+        if bass.name.startswith("Drums"):
+            drums, bass = bass, drums
+        assert -0.6 < bass.pan < 0 and drums.pan == 0 and drums.clips[0].start == 2
+        print("PASS  live: Claude worked in the mixer")
 
     window.close()
     for path in made:
         path.unlink()
     shutil.rmtree(work)
+    shutil.rmtree(os.environ["REMIXER_PROJECTS"])
     print("\nALL PASSED")
 
 

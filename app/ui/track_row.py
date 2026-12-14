@@ -3,9 +3,10 @@
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider, QVBoxLayout
 
 from app.engine.io import SAMPLE_RATE
+from app.ui.controls import toggle
 from app.ui.style import STEM_COLORS
 
 POINTS = 1200
@@ -62,26 +63,37 @@ class Waveform(pg.PlotWidget):
 class TrackRow(QFrame):
     selected = Signal(str)
     seek = Signal(float)
-    export_changed = Signal()
+    send = Signal(str, object)  # stem, and a mixer track's id or None for a new track
 
-    def __init__(self, name, channel):
+    def __init__(self, name, channel, mixer_tracks):
+        """`mixer_tracks()` lists the mixer's tracks, for the menu."""
         super().__init__(objectName="card")
         self.name = name
         self._channel = channel
 
         label = QLabel(name.capitalize(), objectName="heading")
         label.setStyleSheet(f"color: {STEM_COLORS[name]}")
-        self._mute = self._toggle("M", "mute", f"Mute {name}")
-        self._solo = self._toggle("S", "solo", f"Solo {name}")
+        self._mute = toggle("M", "mute", f"Mute {name}")
+        self._solo = toggle("S", "solo", f"Solo {name}")
         self._volume = QSlider(Qt.Orientation.Horizontal, minimum=0, maximum=150, value=100)
         self._volume.setAccessibleName(f"{name} volume")
         self._volume.setToolTip("Volume")
         self._percent = QLabel("100%", objectName="hint")
         self._percent.setFixedWidth(38)
-        self._export = self._toggle("Export", "export", f"Include {name} when exporting", 56)
-        self._export.setChecked(channel.export)
-        self._export.setVisible(name != "original")
-        self._export.toggled.connect(self._on_export_toggled)
+        self._mixer_tracks = mixer_tracks
+        self._send = QPushButton("Send to Mixer", objectName="send")
+        self._send.setToolTip(f"Add {name}, as it sounds now, to the Mixer on a new track")
+        self._send.setAccessibleName(f"Send {name} to the Mixer")
+        self._send.clicked.connect(lambda: self.send.emit(self.name, None))
+        self._send_to = QPushButton("▾", objectName="send")
+        self._send_to.setFixedWidth(28)
+        self._send_to.setToolTip("Choose which mixer track to add it to")
+        self._send_to.setAccessibleName(f"Choose a mixer track for {name}")
+        self._send_to.clicked.connect(self._choose_track)
+        for button in (self._send, self._send_to):
+            button.setFixedHeight(26)
+            if name == "original":
+                button.hide()  # never show() here: without a parent yet, it would open a window
         self._mute.toggled.connect(self._update_channel)
         self._solo.toggled.connect(self._update_channel)
         self._volume.valueChanged.connect(self._update_channel)
@@ -90,14 +102,18 @@ class TrackRow(QFrame):
         top.addWidget(label, 1)
         top.addWidget(self._mute)
         top.addWidget(self._solo)
-        top.addWidget(self._export)
         bottom = QHBoxLayout()
         bottom.addWidget(self._volume, 1)
         bottom.addWidget(self._percent)
+        sending = QHBoxLayout()
+        sending.setSpacing(2)
+        sending.addWidget(self._send, 1)
+        sending.addWidget(self._send_to)
         controls = QVBoxLayout()
         controls.addStretch()
         controls.addLayout(top)
         controls.addLayout(bottom)
+        controls.addLayout(sending)
         controls.addStretch()
 
         self._waveform = Waveform(STEM_COLORS[name])
@@ -111,23 +127,22 @@ class TrackRow(QFrame):
         controls.setContentsMargins(0, 0, 0, 0)
         self._volume.setFixedWidth(170)
 
-    @staticmethod
-    def _toggle(text, object_name, tip, width=28):
-        button = QPushButton(text, objectName=object_name, checkable=True)
-        button.setFixedSize(width, 26)
-        button.setToolTip(tip)
-        button.setAccessibleName(tip)
-        return button
-
     def _update_channel(self):
         self._channel.muted = self._mute.isChecked()
         self._channel.solo = self._solo.isChecked()
         self._channel.volume = self._volume.value() / 100
         self._percent.setText(f"{self._volume.value()}%")
 
-    def _on_export_toggled(self, checked):
-        self._channel.export = checked
-        self.export_changed.emit()
+    def _choose_track(self):
+        menu = QMenu(self)
+        menu.addAction("New track", lambda: self.send.emit(self.name, None))
+        menu.addSeparator()
+        for track in self._mixer_tracks():
+            # "&" would otherwise underline the next letter.
+            menu.addAction(track.name.replace("&", "&&"),
+                           lambda t=track.id: self.send.emit(self.name, t))
+        menu.exec(self._send_to.mapToGlobal(self._send_to.rect().bottomLeft()))
+        menu.deleteLater()
 
     def set_volume(self, percent):
         self._volume.setValue(percent)
@@ -137,9 +152,6 @@ class TrackRow(QFrame):
 
     def set_solo(self, checked):
         self._solo.setChecked(checked)
-
-    def set_export(self, checked):
-        self._export.setChecked(checked)
 
     def _on_waveform_clicked(self, seconds):
         self.selected.emit(self.name)

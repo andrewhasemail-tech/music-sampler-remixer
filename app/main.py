@@ -4,9 +4,11 @@ import ctypes
 import logging
 import sys
 
+from PySide6.QtCore import QLockFile
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
+from app.engine.project import PROJECTS
 from app.engine.separation import PROJECT
 from app.ui.main_window import MainWindow
 from app.ui.style import STYLESHEET
@@ -26,6 +28,13 @@ def main():
     app.setWindowIcon(QIcon(str(PROJECT / "assets" / "icon.ico")))
     app.setStyle("Fusion")
     app.setStyleSheet(STYLESHEET)
+    # Two copies would overwrite each other's autosaved mix.
+    PROJECTS.mkdir(exist_ok=True)
+    lock = QLockFile(str(PROJECTS / "app.lock"))
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(100):
+        QMessageBox.information(None, "Music Sampler & Remixer", "The app is already open.")
+        return
     window = MainWindow()
     screen = app.primaryScreen().availableGeometry()
     window.resize(min(1400, int(screen.width() * 0.94)), min(900, int(screen.height() * 0.9)))

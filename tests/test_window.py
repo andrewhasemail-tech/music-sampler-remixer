@@ -1,4 +1,4 @@
-"""Drives the real window without showing it. Run: .venv\\Scripts\\python tests\\test_window.py
+"""Drives the Stem Lab without showing it. Run: .venv\\Scripts\\python tests\\test_window.py
 
 Opens a generated tune, separates it, changes effects and exports. Plays
 nothing out loud.
@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
+os.environ["REMIXER_PROJECTS"] = tempfile.mkdtemp(prefix="remixer-projects-")  # not the real ones
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -84,17 +85,17 @@ def main():
 
     window.rows["drums"]._mute.setChecked(True)
     assert all(channel.export for channel in window.channels.values())
-    window._match_button.click()
+    dialog = ExportDialog(window, window.song.stem, window.channels)
+    dialog.match_playback()
     assert [n for n, c in window.channels.items() if c.export] == ["bass", "vocals", "other"]
     for name in ("bass", "vocals", "other"):
-        window.rows[name]._export.click()
-    assert not window._export_button.isEnabled() and window._export_button.toolTip()
-    window.rows["drums"]._export.click()
-    window.rows["bass"]._export.click()
-    assert window._export_button.isEnabled()
-    print("PASS  export buttons, match playback, nothing chosen")
+        dialog._parts[name].click()
+    assert not dialog._save.isEnabled()
+    dialog._parts["drums"].click()
+    dialog._parts["bass"].click()
+    assert dialog._save.isEnabled()
+    print("PASS  choosing parts to export, match playback, nothing chosen")
 
-    dialog = ExportDialog(window, window.song.stem, window.channels)
     assert not dialog.separate
     dialog._separate.setChecked(True)
     assert dialog.separate
@@ -127,8 +128,9 @@ def main():
         for row in window.rows.values():
             row._mute.setChecked(True)
             row._solo.setChecked(True)
-            row._export.setChecked(False)
             row._volume.setValue(45)
+        for channel in window.channels.values():
+            channel.export = False
         for name in separation.STEMS:
             window._select(name)
             for slider, _ in window._effects._sliders.values():
@@ -148,7 +150,7 @@ def main():
         assert all(channel == Channel() for channel in window.channels.values())
         for row in window.rows.values():
             assert not row._mute.isChecked() and not row._solo.isChecked()
-            assert row._export.isChecked() and row._volume.value() == 100
+            assert row._volume.value() == 100
         assert window._effects.link_tempo.isChecked()
         assert window.player.position == 0
 
@@ -193,6 +195,7 @@ def main():
 
     window.close()
     shutil.rmtree(work)
+    shutil.rmtree(os.environ["REMIXER_PROJECTS"])
     print("\nALL PASSED")
 
 

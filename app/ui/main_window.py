@@ -1,26 +1,32 @@
 """The main window."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QProgressBar,
-    QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget)
+    QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+    QProgressBar, QPushButton, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
-from app.engine import exporting, io, separation
+from app.engine import exporting, io, project as edits, separation
+from app.engine.beats import detect_beat
 from app.engine.effects import StemSettings, render
-from app.engine.mixer import Channel, Player, channel_gains
+from app.engine.mixer import Channel, Player
 from app.ui.assistant_panel import AssistantPanel
-from app.ui.effects_panel import EffectsPanel
+from app.ui.controls import Toast
+from app.ui.effects_panel import EffectsPanel, MasterPanel, TrackPanel
 from app.ui.export_dialog import ExportDialog
+from app.ui.mixer_view import MixerView
+from app.ui.session import MixerSession
+from app.ui.style import STEM_COLORS
 from app.ui.track_row import TrackRow
 from app.ui.workers import Separation, Task
 
 APP_NAME = "Music Sampler & Remixer"
-NOTHING_CHOSEN = "Turn on Export for at least one part"
 
 
 def clock(seconds):
@@ -36,6 +42,7 @@ class MainWindow(QMainWindow):
         self.song = None            # Path of the open song
         self.stems = {}             # separated stems without effects
         self.settings = {}          # what each stem should sound like
+        self._memory = {}           # each stem's slow effects, to reuse
         self.rendered_with = {}     # the settings each playing stem was made with
         self.channels = {}
         self.rows = {}
@@ -52,27 +59,46 @@ class MainWindow(QMainWindow):
         self._position_timer.timeout.connect(self._show_position)
         self._position_timer.start()
 
+        self.mixer = MixerSession(self)
         self._build()
+        self.mixer.changed.connect(self._show_panel)
+        self.mixer.selection_changed.connect(self._show_panel)
+        self.mixer.restore()
+        self.show_page("mixer")
         self._update_buttons()
         space = QShortcut(QKeySequence(Qt.Key.Key_Space), self)
-        space.activated.connect(self._toggle_play)
+        space.activated.connect(self._on_space)
 
     # ---- layout ----
 
     def _build(self):
-        self._song_label = QLabel("No song open", objectName="hint")
-        titles = QVBoxLayout()
-        titles.setSpacing(0)
-        titles.addWidget(QLabel(APP_NAME, objectName="title"))
-        titles.addWidget(self._song_label)
+        self._tabs = {}
+        tabs = QHBoxLayout()
+        tabs.setSpacing(6)
+        tabs.addWidget(QLabel(APP_NAME, objectName="title"))
+        tabs.addSpacing(24)
+        group = QButtonGroup(self)
+        for page, text, tip in (
+                ("mixer", "Mixer", "Build a mix from parts of any songs"),
+                ("lab", "Stem Lab", "Open a song, split it and change its parts")):
+            tab = QPushButton(text, objectName="tab", checkable=True)
+            tab.setToolTip(tip)
+            tab.clicked.connect(lambda _checked, p=page: self.show_page(p))
+            group.addButton(tab)
+            tabs.addWidget(tab)
+            self._tabs[page] = tab
+        tabs.addStretch()
+
+        self._song_label = QLabel("No song open", objectName="heading")
         self._open_button = QPushButton("Open song")
         self._open_button.clicked.connect(self._choose_song)
         self._separate_button = QPushButton("Separate", objectName="primary")
         self._separate_button.clicked.connect(self._toggle_separation)
-        self._export_button = QPushButton("Export")
+        self._export_button = QPushButton("Export to files")
+        self._export_button.setToolTip("Save parts of this song without using the Mixer")
         self._export_button.clicked.connect(self._export)
         header = QHBoxLayout()
-        header.addLayout(titles, 1)
+        header.addWidget(self._song_label, 1)
         for button in (self._open_button, self._separate_button, self._export_button):
             header.addWidget(button)
 
@@ -89,11 +115,11 @@ class MainWindow(QMainWindow):
         status.addWidget(self._status)
         status.addWidget(self._progress, 1)
         status.addStretch()
-        self._match_button = QPushButton("Match playback")
-        self._match_button.setToolTip("Set the Export buttons to the parts you can hear now")
-        self._match_button.clicked.connect(self._match_playback)
-        self._match_button.hide()
-        status.addWidget(self._match_button)
+        self._send_all_button = QPushButton("Send all to Mixer", objectName="send")
+        self._send_all_button.setFixedHeight(28)
+        self._send_all_button.setToolTip("Add every part to the Mixer, each on its own track")
+        self._send_all_button.clicked.connect(lambda: self.send_to_mixer(list(self.stems)))
+        status.addWidget(self._send_all_button)
 
         self._play_button = QPushButton("Play")
         self._play_button.setFixedWidth(80)
@@ -114,20 +140,36 @@ class MainWindow(QMainWindow):
         bar.addWidget(self._position, 1)
         bar.addWidget(self._time)
 
-        left = QVBoxLayout()
+        lab = QWidget()
+        left = QVBoxLayout(lab)
+        left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(10)
+        left.addLayout(header)
         left.addLayout(self._rows_layout, 1)
         left.addLayout(status)
         left.addWidget(transport)
 
+        self._toast = Toast(self)
+        self.mixer_view = MixerView(self.mixer, self._toast.say)
+        self.mixer_view.want_stem_lab.connect(lambda: self.show_page("lab"))
+        self._pages = QStackedWidget()
+        self._pages.addWidget(self.mixer_view)
+        self._pages.addWidget(lab)
+
         self._effects = EffectsPanel()
         self._effects.changed.connect(self._on_effects_changed)
+        self._track_panel = TrackPanel()
+        self._track_panel.changed.connect(self._on_track_effects)
+        self._master_panel = MasterPanel()
+        self._master_panel.changed.connect(lambda master: self.mixer.edit(
+            replace(self.mixer.project, master=master), "master effects"))
         self.assistant = AssistantPanel(self)
         side = QWidget(objectName="plain")
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
         side_layout.setSpacing(10)
-        side_layout.addWidget(self._effects)
+        for panel in (self._effects, self._track_panel, self._master_panel):
+            side_layout.addWidget(panel)
         side_layout.addWidget(self.assistant, 1)
         scroll = QScrollArea(widgetResizable=True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -136,15 +178,47 @@ class MainWindow(QMainWindow):
 
         body = QHBoxLayout()
         body.setSpacing(12)
-        body.addLayout(left, 1)
+        body.addWidget(self._pages, 1)
         body.addWidget(scroll)
         central = QWidget()
         layout = QVBoxLayout(central)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(12)
-        layout.addLayout(header)
+        layout.addLayout(tabs)
         layout.addLayout(body, 1)
         self.setCentralWidget(central)
+
+    # ---- the two views ----
+
+    @property
+    def page(self):
+        return "lab" if self._pages.currentIndex() else "mixer"
+
+    def show_page(self, page):
+        self._pages.setCurrentIndex(1 if page == "lab" else 0)
+        self._tabs[page].setChecked(True)
+        self._show_panel()
+
+    def _show_panel(self):
+        """Show the effects that belong to what is selected."""
+        track = self.mixer.selected_track
+        self._effects.setVisible(self.page == "lab")
+        self._track_panel.setVisible(self.page == "mixer" and track is not None)
+        self._master_panel.setVisible(self.page == "mixer" and track is None)
+        if track is not None:
+            self._track_panel.show_track(self.mixer.project.track(track))
+        self._master_panel.show_master(self.mixer.project.master)
+
+    def _on_track_effects(self, effects):
+        track = self.mixer.selected_track
+        self.mixer.edit(
+            edits.set_effects(self.mixer.project, track, effects), ("effects", track))
+
+    def _on_space(self):
+        if self.page == "lab":
+            self._toggle_play()
+        else:
+            self.mixer_view.toggle_play()
 
     @property
     def separating(self):
@@ -160,11 +234,8 @@ class MainWindow(QMainWindow):
         self._separate_button.setText("Cancel" if separating else "Separate")
         self._separate_button.setEnabled(
             separating or (idle and self.song is not None and not self.stems))
-        any_chosen = bool(self.stems) and bool(exporting.chosen(self.channels))
-        self._export_button.setEnabled(idle and any_chosen)
-        nothing_chosen = bool(self.stems) and not any_chosen
-        self._export_button.setToolTip(NOTHING_CHOSEN if nothing_chosen else "")
-        self._match_button.setVisible(bool(self.stems))
+        self._export_button.setEnabled(idle and bool(self.stems))
+        self._send_all_button.setVisible(bool(self.stems))
         for widget in (self._play_button, self._stop_button, self._position):
             widget.setEnabled(bool(self.player.tracks))
 
@@ -182,7 +253,7 @@ class MainWindow(QMainWindow):
 
     def dragEnterEvent(self, event):
         urls = event.mimeData().urls()
-        if self._open_button.isEnabled() and urls and urls[0].isLocalFile():
+        if self.idle and urls and urls[0].isLocalFile():
             event.acceptProposedAction()
 
     def dropEvent(self, event):
@@ -198,6 +269,7 @@ class MainWindow(QMainWindow):
 
     def open_song(self, path):
         path = Path(path)
+        self.show_page("lab")
         self._start_busy("Opening…")
 
         def load():
@@ -216,7 +288,7 @@ class MainWindow(QMainWindow):
                 self._show_stems(stems)
                 self._say("Loaded the stems from last time")
             else:
-                self.stems, self.settings, self.rendered_with = {}, {}, {}
+                self.stems, self.settings, self.rendered_with, self._memory = {}, {}, {}, {}
                 self._show_tracks({"original": audio})
                 self._say("Ready. Click Separate to split it into stems.")
             self._update_buttons()
@@ -250,9 +322,9 @@ class MainWindow(QMainWindow):
         self._empty.hide()
         self.rows = {}
         for name in tracks:
-            row = TrackRow(name, self.channels[name])
+            row = TrackRow(name, self.channels[name], lambda: self.mixer.project.tracks)
             row.selected.connect(self._select)
-            row.export_changed.connect(self._on_export_changed)
+            row.send.connect(lambda stem, track: self.send_to_mixer([stem], track))
             row.seek.connect(lambda seconds: self.player.seek(seconds * io.SAMPLE_RATE))
             self.rows[name] = row
             self._rows_layout.addWidget(row, 1)
@@ -269,6 +341,7 @@ class MainWindow(QMainWindow):
         self.stems = stems
         self.settings = {name: StemSettings() for name in stems}
         self.rendered_with = dict(self.settings)
+        self._memory = {name: {} for name in stems}
         self._show_tracks(stems)
         self._select("bass")
 
@@ -347,7 +420,7 @@ class MainWindow(QMainWindow):
         self._rendering = True
         if not self._busy:
             self._say(f"Applying effects to {', '.join(changed)}…")
-        generation, stems = self._generation, self.stems
+        generation, stems, memory = self._generation, self.stems, self._memory
         old_length = self.player.length
 
         def done(tracks):
@@ -370,7 +443,13 @@ class MainWindow(QMainWindow):
                 self.rendered_with.update(changed)  # don't retry the same settings forever
             self._show_error(message)
 
-        task = Task(self, lambda: {name: render(stems[name], new) for name, new in changed.items()})
+        def work():
+            with ThreadPoolExecutor() as pool:
+                made = pool.map(
+                    lambda name: render(stems[name], changed[name], memory[name]), changed)
+                return dict(zip(changed, made))
+
+        task = Task(self, work)
         task.succeeded.connect(done)
         task.failed.connect(failed)
         task.start()
@@ -390,6 +469,8 @@ class MainWindow(QMainWindow):
         self.player.stop()
 
     def _show_position(self):
+        if self.page != "lab":
+            return
         length = self.player.length
         frame = self.player.position
         self._play_button.setText("Pause" if self.player.playing else "Play")
@@ -400,16 +481,51 @@ class MainWindow(QMainWindow):
         for row in self.rows.values():
             row.set_playhead(seconds)
 
+    # ---- sending to the mixer ----
+
+    def send_to_mixer(self, names, track_id=None, on_done=None, on_failed=None):
+        """Add stems to the mixer as they sound now, on new tracks or on an existing one."""
+        song = self.song.stem[:80]
+        stems, tracks = self.stems, dict(self.player.tracks)
+        settings, rendered_with = dict(self.settings), dict(self.rendered_with)
+        volumes = {name: self.channels[name].volume for name in names}
+
+        def make(name):
+            wanted = settings[name]
+            start, end = 0.0, len(stems[name]) / io.SAMPLE_RATE
+            trimmed = (wanted.trim_start > 0 or wanted.trim_end > 0) and not wanted.loop
+            if trimmed:
+                # Send the whole part and trim the clip instead, so it can be extended again.
+                start, end = wanted.trim_start, min(wanted.trim_end or end, end)
+                wanted = replace(wanted, trim_start=0.0, trim_end=0.0)
+            same = wanted == rendered_with[name]
+            audio = tracks[name] if same else render(stems[name], wanted)
+            if volumes[name] != 1:
+                audio = audio * np.float32(volumes[name])
+            place = start / wanted.tempo
+            length = min(len(audio) / io.SAMPLE_RATE, end / wanted.tempo) - place
+            return (audio, f"{name.capitalize()} – {song}", STEM_COLORS[name],
+                    place, place, length)
+
+        def parts():
+            with ThreadPoolExecutor(3) as pool:
+                return list(pool.map(make, names))
+
+        def find_beat():
+            # Drums show the beat best, even if it's another part that is sent.
+            beat, tempo = detect_beat(stems["drums"]), settings[names[0]].tempo
+            return beat and (round(beat[0] * tempo, 2), beat[1] / tempo)
+
+        def done():
+            what = names[0].capitalize() if len(names) == 1 else f"{len(names)} parts"
+            self._toast.say(f"{what} added to the Mixer")
+            if on_done:
+                on_done()
+
+        self._toast.say("Sending to the Mixer…")
+        self.mixer.add_parts(parts, find_beat, track_id, done, on_failed or self._show_error)
+
     # ---- exporting ----
-
-    def _on_export_changed(self):
-        if not self._busy:
-            self._say("" if exporting.chosen(self.channels) else NOTHING_CHOSEN)
-        self._update_buttons()
-
-    def _match_playback(self):
-        for name, gain in channel_gains(self.channels).items():
-            self.rows[name].set_export(gain > 0)
 
     def _export(self):
         dialog = ExportDialog(self, self.song.stem, self.channels)
@@ -442,19 +558,7 @@ class MainWindow(QMainWindow):
             self._busy = False
             self._update_buttons()
             self._say(f"Exported and checked {len(files)} file{'s' if len(files) > 1 else ''}")
-            if on_done:
-                on_done(files)
-                return
-            box = QMessageBox(self)
-            box.setWindowTitle("Export finished")
-            box.setText("Saved and checked:\n\n" + "\n".join(
-                f"{file.name}  ({clock(info['duration'])}, {info['size'] / 1048576:.1f} MB)"
-                for file, info in files.items()))
-            show = box.addButton("Open folder", QMessageBox.ButtonRole.ActionRole)
-            box.addButton("Done", QMessageBox.ButtonRole.AcceptRole)
-            box.exec()
-            if box.clickedButton() is show:
-                os.startfile(next(iter(files)).parent)
+            (on_done or self.show_exported)(files)
 
         def failed(message):
             self._busy = False
@@ -464,7 +568,21 @@ class MainWindow(QMainWindow):
 
         self._run(work, done, failed if on_failed else None)
 
+    def show_exported(self, files):
+        box = QMessageBox(self)
+        box.setWindowTitle("Export finished")
+        box.setText("Saved and checked:\n\n" + "\n".join(
+            f"{file.name}  ({clock(info['duration'])}, {info['size'] / 1048576:.1f} MB)"
+            for file, info in files.items()))
+        show = box.addButton("Open folder", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Done", QMessageBox.ButtonRole.AcceptRole)
+        box.exec()
+        if box.clickedButton() is show:
+            os.startfile(next(iter(files)).parent)
+
     def closeEvent(self, event):
+        self.hide()  # work that is still running may take a moment to finish
+        self.mixer.shutdown()
         self.assistant.shutdown()
         self.player.stop()
         self._render_timer.stop()
