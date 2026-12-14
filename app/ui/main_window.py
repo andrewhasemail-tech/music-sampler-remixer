@@ -7,12 +7,13 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QProgressBar,
     QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget)
 
 from app.engine import exporting, io, separation
 from app.engine.effects import StemSettings, render
 from app.engine.mixer import Channel, Player, channel_gains
+from app.ui.assistant_panel import AssistantPanel
 from app.ui.effects_panel import EffectsPanel
 from app.ui.export_dialog import ExportDialog
 from app.ui.track_row import TrackRow
@@ -121,16 +122,17 @@ class MainWindow(QMainWindow):
 
         self._effects = EffectsPanel()
         self._effects.changed.connect(self._on_effects_changed)
+        self.assistant = AssistantPanel(self)
         side = QWidget(objectName="plain")
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
         side_layout.setSpacing(10)
         side_layout.addWidget(self._effects)
-        side_layout.addWidget(self._build_assistant(), 1)
+        side_layout.addWidget(self.assistant, 1)
         scroll = QScrollArea(widgetResizable=True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(side)
-        scroll.setFixedWidth(330)
+        scroll.setFixedWidth(370)
 
         body = QHBoxLayout()
         body.setSpacing(12)
@@ -144,22 +146,16 @@ class MainWindow(QMainWindow):
         layout.addLayout(body, 1)
         self.setCentralWidget(central)
 
-    @staticmethod
-    def _build_assistant():
-        panel = QFrame(objectName="card")
-        note = QLabel("Coming in Step 3", objectName="hint")
-        box = QLineEdit(placeholderText="Ask for help or ideas…", enabled=False)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(14, 12, 14, 12)
-        layout.addWidget(QLabel("Assistant", objectName="heading"))
-        layout.addWidget(note)
-        layout.addStretch()
-        layout.addWidget(box)
-        return panel
+    @property
+    def separating(self):
+        return self._separation is not None
+
+    @property
+    def idle(self):
+        return not self._busy and not self.separating
 
     def _update_buttons(self):
-        separating = self._separation is not None
-        idle = not self._busy and not separating
+        separating, idle = self.separating, self.idle
         self._open_button.setEnabled(idle)
         self._separate_button.setText("Cancel" if separating else "Separate")
         self._separate_button.setEnabled(
@@ -215,6 +211,7 @@ class MainWindow(QMainWindow):
             self._busy = False
             self.song = path
             self._song_label.setText(path.name)
+            self.assistant.new_song()
             if stems:
                 self._show_stems(stems)
                 self._say("Loaded the stems from last time")
@@ -231,10 +228,10 @@ class MainWindow(QMainWindow):
         self._say(text)
         self._update_buttons()
 
-    def _run(self, function, done):
+    def _run(self, function, done, failed=None):
         task = Task(self, function)
         task.succeeded.connect(done)
-        task.failed.connect(self._on_busy_failed)
+        task.failed.connect(failed or self._on_busy_failed)
         task.start()
 
     def _on_busy_failed(self, message):
@@ -281,7 +278,10 @@ class MainWindow(QMainWindow):
         if self._separation is not None:
             self._separation.cancel()
             self._end_separation("Separation cancelled")
-            return
+        else:
+            self.start_separation()
+
+    def start_separation(self):
         self._separation = Separation(self, self.song)
         self._separation.progress.connect(
             lambda value, text: self._say(f"{text}… {value:.0%}", value))
@@ -329,6 +329,14 @@ class MainWindow(QMainWindow):
             self.settings = {name: replace(old, tempo=settings.tempo)
                              for name, old in self.settings.items()}
         self._render_timer.start()
+
+    def change_effects(self, name, settings, all_tempos=None):
+        """Change effects from code, moving the controls to match."""
+        if all_tempos is not None:
+            self._effects.link_tempo.setChecked(all_tempos)
+        self._select(name)
+        self._effects.show_stem(name, settings, len(self.stems[name]) / io.SAMPLE_RATE)
+        self._on_effects_changed(settings)
 
     def _render_changes(self):
         """Re-render the stems whose settings changed since they were last made."""
@@ -408,13 +416,17 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self.export_to(dialog.path, dialog.format_name, dialog.quality, dialog.separate)
 
-    def export_to(self, path, format_name, quality, separate=False):
-        """Export the chosen stems: one mix to a file, or separate files to a folder."""
+    def export_to(self, path, format_name, quality, separate=False, song_name=None,
+                  on_done=None, on_failed=None):
+        """Export the chosen stems: one mix to a file, or separate files to a folder.
+
+        The result is shown in a message box, unless `on_done` and `on_failed` are given.
+        """
         # Copies, so changes made during the export don't end up in it.
         tracks, settings = dict(self.player.tracks), dict(self.settings)
         rendered_with, stems = dict(self.rendered_with), self.stems
         channels = {name: replace(channel) for name, channel in self.channels.items()}
-        song_name = self.song.stem
+        song_name = song_name or self.song.stem
         self._start_busy("Exporting…")
 
         def work():
@@ -430,6 +442,9 @@ class MainWindow(QMainWindow):
             self._busy = False
             self._update_buttons()
             self._say(f"Exported and checked {len(files)} file{'s' if len(files) > 1 else ''}")
+            if on_done:
+                on_done(files)
+                return
             box = QMessageBox(self)
             box.setWindowTitle("Export finished")
             box.setText("Saved and checked:\n\n" + "\n".join(
@@ -441,9 +456,16 @@ class MainWindow(QMainWindow):
             if box.clickedButton() is show:
                 os.startfile(next(iter(files)).parent)
 
-        self._run(work, done)
+        def failed(message):
+            self._busy = False
+            self._say("")
+            self._update_buttons()
+            on_failed(message)
+
+        self._run(work, done, failed if on_failed else None)
 
     def closeEvent(self, event):
+        self.assistant.shutdown()
         self.player.stop()
         self._render_timer.stop()
         self._position_timer.stop()

@@ -34,6 +34,13 @@ QPushButton#export:checked { background: #2f855a; color: #ffffff; }
 QPushButton#mute:checked { background: #dc5a5a; }
 QPushButton#solo:checked { background: #e0b03c; color: #14161b; }
 
+QPushButton#chip { background: #262a33; border: 1px solid #333945; border-radius: 14px;
+    text-align: left; padding: 6px 12px; }
+QPushButton#chip:hover { background: #323846; }
+#fromUser { background: #2b4a7a; border-radius: 8px; padding: 7px 10px; }
+#fromAssistant { background: #262a33; border-radius: 8px; padding: 7px 10px; }
+#error { color: #f0a0a0; }
+
 QSlider::groove:horizontal { height: 4px; background: #333945; border-radius: 2px; }
 QSlider::sub-page:horizontal { background: #60a5fa; border-radius: 2px; }
 QSlider::handle:horizontal { width: 14px; margin: -5px 0; border-radius: 7px; background: #e6e8ec; }

@@ -28,7 +28,7 @@ def main():
     app.setStyleSheet(STYLESHEET)
     window = MainWindow()
     screen = app.primaryScreen().availableGeometry()
-    window.resize(min(1280, int(screen.width() * 0.94)), min(780, int(screen.height() * 0.9)))
+    window.resize(min(1400, int(screen.width() * 0.94)), min(900, int(screen.height() * 0.9)))
     window.show()
     if len(sys.argv) > 1:
         window.open_song(sys.argv[1])

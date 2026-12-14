@@ -1,6 +1,7 @@
 # Install torch first, from the CPU index:
 #   pip install torch==2.15.0 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu
 demucs==4.1.0
+mcp==2.3.0
 numpy==2.4.6
 pedalboard==0.9.26
 pyqtgraph==0.14.0

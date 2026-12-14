@@ -1,7 +1,8 @@
 # Music Sampler & Remixer
 
 A Windows desktop app that splits a song into drums, bass, vocals and other,
-lets you change each part, and exports the result. It works offline once set up.
+lets you change each part, and exports the result. Everything except the
+assistant works offline once set up.
 
 ## Use it
 
@@ -18,6 +19,15 @@ Double-click **Music Sampler Remixer** on the desktop, or `run.bat` in this fold
 5. Click **Export** at the top to save the chosen parts as one mix or as separate
    files, in MP3, WAV, FLAC, OGG, M4A, Opus, AIFF or WMA.
 
+## The assistant
+
+Type in the Assistant panel to get ideas, or to have it change and export things for you. It
+needs the internet and [Claude Code](https://code.claude.com), signed in with a Claude account.
+Your messages, the song's name and the control settings are sent to Claude. The audio is not.
+
+The assistant can only use the app's own controls (see `app/assistant/mcp_server.py`). It has no
+access to your files or to commands, and its exports never replace existing files.
+
 ## Set it up on another PC
 
 Needs Python 3.11 and FFmpeg.
@@ -32,8 +42,10 @@ The first split downloads the Demucs model (84 MB). After that no internet is ne
 
 - `app/engine`: decoding and encoding, separation, effects, mixing
 - `app/ui`: the window
+- `app/assistant`: running Claude, and the tools it can use
 - `assets`: the icon, and the script that draws it
-- `tests`: `test_pipeline.py` checks the engine, `test_window.py` drives the window
+- `tests`: `test_pipeline.py` checks the engine, `test_window.py` drives the window,
+  `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude)
 
 If something goes wrong, look in `logs/app.log`.
 

@@ -129,6 +129,15 @@ class TrackRow(QFrame):
         self._channel.export = checked
         self.export_changed.emit()
 
+    def set_volume(self, percent):
+        self._volume.setValue(percent)
+
+    def set_mute(self, checked):
+        self._mute.setChecked(checked)
+
+    def set_solo(self, checked):
+        self._solo.setChecked(checked)
+
     def set_export(self, checked):
         self._export.setChecked(checked)
 
