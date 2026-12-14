@@ -20,7 +20,7 @@ from app.engine.beats import detect_beat
 from app.engine.effects import StemSettings, render
 from app.engine.project import Master, Project
 from app.engine.timeline import (
-    MasterChain, TimelinePlayer, make_plan, needs, render_file, render_master)
+    MasterChain, TimelinePlayer, fade_level, make_plan, needs, render_file, render_master)
 from test_pipeline import make_tune, peak_frequency
 
 SR = io.SAMPLE_RATE
@@ -49,7 +49,72 @@ def passed(text):
     print("PASS ", text)
 
 
+def check_fades():
+    flat = np.full((10 * SR, 2), 0.2, dtype=np.float32)
+    file = edit.store_audio(flat)
+    song, a = edit.add_clip(Project(master=CLEAN), file, "Flat", "#ffffff", 5, 0, 10)
+    level = lambda audio, time: float(audio[min(round(time * SR), len(audio) - 1), 0]) / 0.2
+    for curve, middle in (("linear", 0.5), ("smooth", 0.5), ("exponential", 1 / 11)):
+        faded = edit.set_fade(song, a, "in", 5, 9, curve)
+        audio = sound(edit.set_fade(faded, a, "out", 12, 15, curve))
+        assert level(audio, 5) < 0.001 and abs(level(audio, 7) - middle) < 0.01, curve
+        assert abs(level(audio, 9) - 1) < 0.001 and abs(level(audio, 12) - 1) < 0.001
+        assert abs(level(audio, 13.5) - middle) < 0.01 and level(audio, 15) < 0.001
+        assert fade_level(curve, 0.0) == 0 and fade_level(curve, 1.0) == 1
+
+    # A fade needn't begin at the edge: before it, the clip is silent.
+    late = edit.set_fade(song, a, "in", 7, 9)
+    audio = sound(late)
+    assert level(audio, 6.9) == 0 and abs(level(audio, 8) - 0.5) < 0.01
+    assert edit.fade_times(late, a, "in") == (7, 9)
+
+    both = edit.set_fade(edit.set_fade(song, a, "in", 5, 6), a, "out", 13, 15)
+    moved = edit.move_clip(both, a, 1)
+    assert edit.fade_times(moved, a, "in") == (1, 2) and edit.fade_times(moved, a, "out") == (9, 11)
+    cut = edit.split_clip(both, a, 10).tracks[0].clips
+    assert (cut[0].fade_in.length, cut[0].fade_out.length) == (1, 0)
+    assert (cut[1].fade_in.length, cut[1].fade_out.length) == (0, 2)
+    fast = edit.set_effects(both, "t1", StemSettings(tempo=2))
+    assert edit.fade_times(fast, a, "out") == (9, 10)
+    short = edit.trim_clip_end(both, a, 6.5)
+    assert edit.fade_times(short, a, "out") == (5, 6.5)  # it can't be longer than the clip
+    assert edit.set_fade(both, a, "in", 5, 5).find(a)[1].fade_in == edit.Fade()
+
+    # The whole mix, heard live as well as exported.
+    mix = edit.set_fade(edit.set_fade(both, None, "out", 11, 13, "smooth"), None, "in", 4, 8)
+    mix = replace(mix, master=replace(mix.master, compressor=0.5))
+    audio = sound(mix)
+    assert not audio[13 * SR:].any() and abs(level(audio, 12) / level(audio, 11) - 0.5) < 0.01
+    player = TimelinePlayer()
+    player.plan = make_plan(mix, finder(mix))
+    player.master.apply(mix.master)
+    heard = np.empty((15 * SR // 1024 * 1024, 2), dtype=np.float32)
+    for at in range(0, len(heard), 1024):
+        player._callback(heard[at:at + 1024], 1024, None, None)
+    assert np.allclose(heard, audio[:len(heard)], atol=1e-4)
+    io.export(audio, WORK / "fade.wav", "WAV", "High")
+    saved = io.decode(WORK / "fade.wav")
+    assert np.abs(saved[13 * SR:]).max() < 1e-4 and level(saved, 11) > 0.5
+
+    edit.write_file(WORK / "fade.msrproj", edit.to_json(mix))
+    assert edit.from_json(edit.read_file(WORK / "fade.msrproj")) == mix
+    older = edit.to_json(song)  # saved before there were fades
+    for item in (older["project"]["master"], older["project"]["tracks"][0]["clips"][0]):
+        del item["fade_in"], item["fade_out"]
+    assert edit.from_json(older) == song
+    broken = edit.to_json(mix)
+    broken["project"]["master"]["fade_in"]["curve"] = "wavy"
+    try:
+        edit.from_json(broken)
+    except io.AudioError:
+        pass
+    else:
+        raise AssertionError("a damaged fade was accepted")
+    passed("fades on clips and the whole mix: shape, editing, live, export and saving")
+
+
 def main():
+    check_fades()
     low, high = tone(220, 10), tone(880, 4)
     low_file, high_file = edit.store_audio(low), edit.store_audio(high)
     assert edit.store_audio(low) == low_file

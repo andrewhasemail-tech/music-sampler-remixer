@@ -44,6 +44,7 @@ QPushButton#send { padding: 0 8px; background: #26543f; font-weight: 600; font-s
 QPushButton#send:hover { background: #2f855a; }
 QPushButton#send:disabled { background: #1f232b; }
 QPushButton#tool { padding: 5px 10px; }
+QPushButton#loop { padding: 5px 12px; }
 QPushButton#loop:checked { background: #e0b03c; color: #14161b; }
 QPushButton#delete { padding: 0; background: transparent; color: #8b93a1; }
 QPushButton#delete:hover { background: #dc5a5a; color: #ffffff; }

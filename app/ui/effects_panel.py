@@ -183,4 +183,5 @@ class MasterPanel(Panel):
             self._master, **self._grid.values(), limiter=self._limiter.isChecked()))
 
     def _on_reset(self):
-        self.changed.emit(Master(volume=self._master.volume))
+        kept = {name: getattr(self._master, name) for name in ("volume", "fade_in", "fade_out")}
+        self.changed.emit(Master(**kept))

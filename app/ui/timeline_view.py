@@ -3,12 +3,13 @@
 import math
 
 import numpy as np
-from PySide6.QtCore import QLineF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from app.engine import project as edits
 from app.engine.io import SAMPLE_RATE
+from app.engine.timeline import fade_level
 from app.ui.controls import SectionDrag
 
 ROW = 92        # height of a track
@@ -18,6 +19,7 @@ EDGE = 8        # how close to a clip's end counts as grabbing its edge
 TITLE = 18      # height of a clip's name
 BACKGROUND, LINE = QColor("#171a20"), QColor("#262b35")
 BEAT, BAR = QColor("#222731"), QColor("#323947")
+HANDLE = 5      # radius of a fade handle
 LOOP, LOOP_OFF = QColor("#e0b03c"), QColor("#6b7486")
 
 
@@ -200,6 +202,8 @@ class Timeline(LoopArea):
                 self._draw_clip(painter, area, track, clip, top)
             painter.setPen(LINE)
             painter.drawLine(QLineF(area.left(), top + ROW - 0.5, area.right() + 1, top + ROW - 0.5))
+        self._draw_fades(painter, None, QRectF(
+            self._view.x(0), 0, project.end * self._view.scale, len(project.tracks) * ROW))
         loop = self._view.loop or project.loop
         if loop:
             painter.fillRect(QRectF(self._view.x(loop[0]), 0, (loop[1] - loop[0]) * self._view.scale,
@@ -232,7 +236,7 @@ class Timeline(LoopArea):
         painter.setClipRect(box.intersected(QRectF(area)), Qt.ClipOperation.IntersectClip)
 
         shown = QRectF(box.left(), box.top(), box.width(), TITLE)
-        shown.setLeft(max(box.left(), 0) + 7)  # keep the name in view when scrolled
+        shown.setLeft(max(box.left() + 14, 7))  # keep the name in view when scrolled
         made = self._session.rendered_clip(track, clip)
         note = "" if made else "  (sound not found)" if clip.file in self._session.missing \
             else "  (preparing…)"
@@ -241,7 +245,46 @@ class Timeline(LoopArea):
         if made:
             painter.setPen(color)
             painter.drawLines(self._wave(made, track, clip, box, area))
+        self._draw_fades(painter, clip.id, box)
+        if box.width() > 6 * HANDLE:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(QColor("#14161b"), 1))
+            painter.setBrush(QColor("#ffffff" if selected else "#aab1bd"))
+            for which in ("in", "out"):
+                painter.drawEllipse(self._handle(clip.id, which, box), HANDLE, HANDLE)
         painter.restore()
+
+    def _draw_fades(self, painter, clip_id, box):
+        """Darken what a fade takes away, with a line along its shape."""
+        for which in ("in", "out"):
+            fade = edits.get_fade(self._project, clip_id, which)
+            if not fade.length:
+                continue
+            start, end = (self._view.x(t)
+                          for t in edits.fade_times(self._project, clip_id, which))
+            steps = [step / 24 for step in range(25)]
+            line = [QPointF(start + (end - start) * x, box.bottom() - box.height() * fade_level(
+                fade.curve, x if which == "in" else 1 - x)) for x in steps]
+            edge = box.left() if which == "in" else box.right()
+            corners = [QPointF(edge, box.bottom()), QPointF(edge, box.top())]
+            # Round the outside: along the silent gap, up its edge and back over the top.
+            shape = [*corners, line[-1], *reversed(line[:-1])] if which == "in" else \
+                [*corners, *line]
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(10, 12, 16, 150 if clip_id else 110))
+            painter.drawPolygon(QPolygonF(shape))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(QColor("#ffffff"), 1.4))
+            painter.drawPolyline(QPolygonF(line))
+            painter.restore()
+
+    def _handle(self, clip_id, which, box):
+        """Where a clip's fade handle is: at the loud end of the fade."""
+        x = self._view.x(edits.fade_times(self._project, clip_id, which)[1 if which == "in" else 0])
+        return QPointF(min(max(x, box.left() + HANDLE + 1), box.right() - HANDLE - 1),
+                       box.top() + HANDLE + 2)
 
     def _wave(self, made, track, clip, box, area):
         left = max(int(box.left()), area.left())
@@ -261,7 +304,7 @@ class Timeline(LoopArea):
     # ---- mouse ----
 
     def _hit(self, position):
-        """Return (track, clip, what), where what is "start", "end" or "move"."""
+        """Return (track, clip, what), where what is "start", "end", "move", "in" or "out"."""
         index = int(position.y() // ROW)
         tracks = self._project.tracks
         if not 0 <= index < len(tracks):
@@ -274,6 +317,12 @@ class Timeline(LoopArea):
                 what = "start" if x < left + edge else "end" if x > right - edge else "move"
                 if clip.file in self._session.missing:
                     what = "move"
+                box = QRectF(left, index * ROW + 4, right - left, ROW - 9)
+                if box.width() > 6 * HANDLE:
+                    for which in ("in", "out"):
+                        away = position - self._handle(clip.id, which, box)
+                        if max(abs(away.x()), abs(away.y())) <= HANDLE + 3:
+                            what = which
                 return track, clip, what
         return track, None, None
 
@@ -296,6 +345,8 @@ class Timeline(LoopArea):
         if self._drag is None:
             what = self._hit(event.position())[2]
             self.setCursor({"start": Qt.CursorShape.SizeHorCursor, "end": Qt.CursorShape.SizeHorCursor,
+                            "in": Qt.CursorShape.PointingHandCursor,
+                            "out": Qt.CursorShape.PointingHandCursor,
                             "move": Qt.CursorShape.OpenHandCursor}.get(what, Qt.CursorShape.ArrowCursor))
             return
         if not self._moved and abs(event.position().x() - self._pressed) < 4:
@@ -312,6 +363,12 @@ class Timeline(LoopArea):
             return project  # the assistant deleted it during the drag
         if what == "move":
             return edits.move_clip(project, clip_id, edits.snap_time(project, time - grab))
+        if what in ("in", "out"):
+            start, end = edits.fade_times(project, clip_id, what)
+            time = edits.snap_time(project, time)
+            start, end = (start, max(start, time)) if what == "in" else (min(end, time), end)
+            return edits.set_fade(project, clip_id, what, start, end,
+                                  edits.get_fade(project, clip_id, what).curve)
         change = edits.trim_clip_start if what == "start" else edits.trim_clip_end
         return change(project, clip_id, edits.snap_time(project, time))
 

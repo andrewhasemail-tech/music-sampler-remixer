@@ -30,7 +30,7 @@ TRACK_RANGES = {"volume": (0, 1.5, 100), "pan": (-1, 1, 100)}
 
 INSTANT = ("get_state", "set_volume", "set_mute", "set_solo", "set_effect", "reset_effects",
            "set_export_selection", "playback", "separate", "get_mixer", "set_track",
-           "set_track_effects", "delete_track", "edit_clip", "set_master", "mixer_playback", "set_mixer_loop",
+           "set_track_effects", "delete_track", "edit_clip", "set_master", "mixer_playback", "set_mixer_loop", "set_fade",
            "undo_mixer")
 SLOW = ("export", "send_to_mixer", "export_mix")  # these answer later
 
@@ -253,13 +253,24 @@ class Tools:
                 return item
         raise ToolError(f"There is no mixer track {track}. Call get_mixer for the track ids.")
 
+    def _fades(self, clip=None):
+        project, result = self._window.mixer.project, {}
+        for which in ("in", "out"):
+            fade = edits.get_fade(project, clip, which)
+            start, end = edits.fade_times(project, clip, which)
+            result[f"fade_{which}"] = {
+                "start_seconds": round(start, 2), "end_seconds": round(end, 2),
+                "curve": fade.curve} if fade.length else None
+        return result
+
     def _describe_track(self, track):
         return {
             "id": track.id, "name": track.name, "volume_percent": round(track.volume * 100),
             "pan": round(track.pan * 100), "muted": track.muted, "solo": track.solo,
             "effects": {name: getattr(track.effects, name) for name in RANGES},
             "clips": [{"id": clip.id, "start_seconds": round(clip.start, 2),
-                       "end_seconds": round(track.clip_end(clip), 2)} for clip in track.clips]}
+                       "end_seconds": round(track.clip_end(clip), 2), **self._fades(clip.id)}
+                      for clip in track.clips]}
 
     def get_mixer(self):
         mixer = self._window.mixer
@@ -269,9 +280,10 @@ class Tools:
             "length_seconds": round(project.end, 1),
             "position_seconds": round(mixer.player.position / io.SAMPLE_RATE, 1),
             "playing": mixer.player.playing, "still_preparing_sound": mixer.rendering,
+            "selected_track": mixer.selected_track, "selected_clip": mixer.selected_clip,
             "bpm": round(project.bpm, 2) or None, "loop_seconds": project.loop,
             "tracks": [self._describe_track(track) for track in project.tracks],
-            "master": asdict(project.master)}
+            "master": {**asdict(project.master), **self._fades()}}
 
     def send_to_mixer(self, reply, stems, track=None):
         if not stems:
@@ -332,7 +344,25 @@ class Tools:
         project = self._window.mixer.project
         master = replace(project.master, **_checked(changes, MASTER_RANGES))
         self._edit(replace(project, master=master))
-        return asdict(master)
+        return {**asdict(master), **self._fades()}
+
+    def set_fade(self, which, start_seconds, end_seconds, clip=None, curve="smooth"):
+        project = self._window.mixer.project
+        if not project.end:
+            raise ToolError("The mix is empty.")
+        try:
+            low, high = edits.fade_limits(project, clip)
+        except KeyError:
+            raise ToolError(f"There is no clip {clip}. Call get_mixer for the clip ids.")
+        if which not in ("in", "out") or curve not in edits.CURVES:
+            raise ToolError("A fade is in or out, with a linear, smooth or exponential curve.")
+        if not low - 0.02 <= start_seconds <= end_seconds <= high + 0.02:
+            raise ToolError(f"The fade must lie within {low:.2f} to {high:.2f} seconds, "
+                            "with its end after its start.")
+        self._edit(edits.set_fade(project, clip, which, start_seconds, end_seconds, curve),
+                   None if clip is None else project.find(clip)[0].id, clip)
+        self._window.mixer_view.fade.setChecked(True)
+        return self._fades(clip)
 
     def mixer_playback(self, action, seconds=0):
         if not self._window.mixer.project.end:

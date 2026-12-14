@@ -10,7 +10,7 @@ from pedalboard import (
 from app.engine.effects import HIGH_HZ, LOW_HZ, reverb_levels, stretch, tone
 from app.engine.io import SAMPLE_RATE
 from app.engine.mixer import Output
-from app.engine.project import Master, audio_length, load_audio
+from app.engine.project import Master, audio_length, fade_times, get_fade, load_audio
 
 FADE = 128  # frames, to avoid clicks where a clip was cut
 BIN = 256   # frames per waveform point
@@ -66,6 +66,44 @@ def needs(project):
 
 # ---- mixing ----
 
+def fade_level(curve, x):
+    """How loud a fade is when it is a share `x` (0 to 1) of the way up."""
+    if curve == "smooth":
+        return x * x * (3 - 2 * x)
+    if curve == "exponential":
+        return (100 ** x - 1) / 99
+    return x
+
+
+@dataclass(frozen=True)
+class Ramp:
+    """A fade between two frames."""
+    which: str   # "in" or "out"
+    start: int
+    end: int
+    curve: str
+
+    def apply(self, audio, first):
+        """Fade `audio`, whose first frame is frame number `first`."""
+        last = first + len(audio)
+        if first >= self.end if self.which == "in" else last <= self.start:
+            return
+        x = ((np.arange(first, last) - self.start) / (self.end - self.start)).clip(0, 1)
+        level = fade_level(self.curve, x if self.which == "in" else 1 - x)
+        audio *= level.astype(np.float32)[:, None]
+
+
+def make_ramps(project, clip_id=None, origin=0):
+    ramps = []
+    for which in ("in", "out"):
+        fade = get_fade(project, clip_id, which)
+        start, end = (round(t * SAMPLE_RATE) - origin
+                      for t in fade_times(project, clip_id, which))
+        if fade.length and end > start:
+            ramps.append(Ramp(which, start, end, fade.curve))
+    return tuple(ramps)
+
+
 @dataclass(frozen=True)
 class Piece:
     track: str
@@ -73,8 +111,9 @@ class Piece:
     start: int      # frames on the timeline
     offset: int     # frames in the audio
     frames: int
-    fade_in: bool
+    fade_in: bool   # very short ones that stop clicks
     fade_out: bool
+    ramps: tuple = ()  # the ones the user made
 
 
 @dataclass(frozen=True)
@@ -84,6 +123,7 @@ class Plan:
     gains: dict = field(default_factory=dict)  # track id -> (left, right)
     length: int = 0
     loop: tuple | None = None
+    ramps: tuple = ()  # fades of the whole mix
 
 
 def track_gains(project):
@@ -119,10 +159,12 @@ def make_plan(project, rendered):
             at_end = clip.offset + clip.length >= audio_length(clip.file) - 1e-4
             fade_out = not at_end and not any(joined(clip, c) for c in track.clips)
             pieces.append(Piece(track.id, source.audio, start, offset, frames,
-                                fade_in and frames > 2 * FADE, fade_out and frames > 2 * FADE))
+                                fade_in and frames > 2 * FADE, fade_out and frames > 2 * FADE,
+                                make_ramps(project, clip.id, start)))
     loop = project.loop
     return Plan(tuple(pieces), track_gains(project), round(project.end * SAMPLE_RATE),
-                loop and (round(loop[0] * SAMPLE_RATE), round(loop[1] * SAMPLE_RATE)))
+                loop and (round(loop[0] * SAMPLE_RATE), round(loop[1] * SAMPLE_RATE)),
+                make_ramps(project))
 
 
 def mix(plan, start, out, previous):
@@ -150,6 +192,8 @@ def mix(plan, start, out, previous):
         if piece.fade_out and left - len(chunk) < FADE:
             level = (np.arange(left, left - len(chunk), -1, dtype=np.float32) / FADE).clip(0, 1)
             chunk *= level[:, None]
+        for fade in piece.ramps:
+            fade.apply(chunk, place)
         out[first - start:last - start] += chunk
 
 
@@ -193,7 +237,10 @@ def render_master(project, rendered):
     plan = make_plan(project, rendered)
     audio = np.zeros((plan.length, 2), dtype=np.float32)
     mix(plan, 0, audio, {})
-    return np.ascontiguousarray(MasterChain(project.master).process(audio))
+    audio = np.array(MasterChain(project.master).process(audio), order="C")
+    for fade in plan.ramps:  # after the compressor, which would work against them
+        fade.apply(audio, 0)
+    return audio
 
 
 class TimelinePlayer(Output):
@@ -218,7 +265,7 @@ class TimelinePlayer(Output):
 
     def _fill(self, out):
         plan = self.plan
-        done = 0
+        done, parts = 0, []
         while done < len(out):
             start = self.position
             stop = plan.loop[1] if plan.loop and start < plan.loop[1] else plan.length
@@ -226,9 +273,13 @@ class TimelinePlayer(Output):
             if frames <= 0:
                 break
             mix(plan, start, out[done:done + frames], self._gains)
+            parts.append((done, frames, start))
             done += frames
             self.position = start + frames
             if plan.loop and self.position == plan.loop[1]:
                 self.position = plan.loop[0]
         out[:] = self.master.process(out)
+        for place, frames, start in parts:
+            for fade in plan.ramps:
+                fade.apply(out[place:place + frames], start)
         return done > 0

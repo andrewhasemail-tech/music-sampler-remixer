@@ -20,6 +20,7 @@ from app.ui.assistant_panel import AssistantPanel
 from app.ui.controls import Toast
 from app.ui.effects_panel import EffectsPanel, MasterPanel, TrackPanel
 from app.ui.export_dialog import ExportDialog
+from app.ui.fade_panel import FadePanel
 from app.ui.mixer_view import MixerView
 from app.ui.session import MixerSession
 from app.ui.style import STEM_COLORS
@@ -163,12 +164,14 @@ class MainWindow(QMainWindow):
         self._master_panel = MasterPanel()
         self._master_panel.changed.connect(lambda master: self.mixer.edit(
             replace(self.mixer.project, master=master), "master effects"))
+        self._fade_panel = FadePanel(self.mixer)
+        self.mixer_view.fade_toggled.connect(self._show_panel)
         self.assistant = AssistantPanel(self)
         side = QWidget(objectName="plain")
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
         side_layout.setSpacing(10)
-        for panel in (self._effects, self._track_panel, self._master_panel):
+        for panel in (self._fade_panel, self._effects, self._track_panel, self._master_panel):
             side_layout.addWidget(panel)
         side_layout.addWidget(self.assistant, 1)
         scroll = QScrollArea(widgetResizable=True)
@@ -203,6 +206,7 @@ class MainWindow(QMainWindow):
         """Show the effects that belong to what is selected."""
         track = self.mixer.selected_track
         self._effects.setVisible(self.page == "lab")
+        self._fade_panel.setVisible(self.page == "mixer" and self.mixer_view.fade.isChecked())
         self._track_panel.setVisible(self.page == "mixer" and track is not None)
         self._master_panel.setVisible(self.page == "mixer" and track is None)
         if track is not None:

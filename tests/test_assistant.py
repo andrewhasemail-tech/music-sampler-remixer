@@ -186,6 +186,8 @@ def main():
         ("edit_clip", {"clip": "c1", "action": "split", "seconds": 4}),
         ("edit_clip", {"clip": "c1", "action": "duplicate"}),
         ("set_master", {"volume_percent": 90, "compressor_percent": 40, "limiter": False}),
+        ("set_fade", {"which": "in", "start_seconds": 2, "end_seconds": 3, "clip": "c1"}),
+        ("set_fade", {"which": "out", "start_seconds": 8, "end_seconds": 10, "curve": "linear"}),
         ("set_mixer_loop", {"on": True, "start_seconds": 1, "end_seconds": 5}),
         ("mixer_playback", {"action": "seek", "seconds": 3}),
         ("get_mixer", {}),
@@ -199,6 +201,10 @@ def main():
     assert [clip["start_seconds"] for clip in drums["clips"]] == [2, 4, 8.4], drums
     assert mix["master"]["compressor"] == 0.4 and not mix["master"]["limiter"]
     assert mix["loop_seconds"] == [1, 5]
+    assert mix["selected_track"] == mixer.selected_track and "selected_clip" in mix
+    assert drums["clips"][0]["fade_in"] == {
+        "start_seconds": 2, "end_seconds": 3, "curve": "smooth"}, drums
+    assert mix["master"]["fade_out"]["start_seconds"] == 8 and not mix["master"]["fade_in"]
     assert mix["position_seconds"] == 3 and window.page == "mixer"
     assert window.mixer_view._headers["t2"].volume.value() == 80
     assert not window._master_panel._limiter.isChecked()
@@ -210,6 +216,7 @@ def main():
         ("edit_clip", {"clip": "c1", "action": "split", "seconds": 60}),
         ("edit_clip", {"clip": "c1", "action": "move"}),
         ("set_master", {"volume_percent": 900}),
+        ("set_fade", {"which": "in", "start_seconds": 0, "end_seconds": 90, "clip": "c1"}),
     ])["results"]
     assert all("error" in result for result in results) and mixer.project is project, results
     results = with_tools([

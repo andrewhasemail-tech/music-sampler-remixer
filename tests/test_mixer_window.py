@@ -213,6 +213,61 @@ def main():
     mixer.edit(steps)
     print("PASS  loop by dragging, by its edges, by typing and by clip, and playback wraps")
 
+    # ---- fades ----
+    panel = window._fade_panel
+    assert not panel.isVisible()
+    mixer.select(None)
+    QTest.keyClick(window, Qt.Key.Key_F)
+    assert panel.isVisible() and "Whole mix" in panel._title.text()
+    length = project().end
+    type_in(panel.boxes["out"]["start"], "0:10")
+    assert edits.fade_times(project(), None, "out") == (10, length)
+    assert mixer.player.plan.ramps[0].end == round(length * SR)
+    window._master_panel._reset.click()
+    assert project().master.fade_out.length  # Reset is for the effects only
+    panel.removes["out"].click()
+    assert not project().master.fade_out.length and not mixer.player.plan.ramps
+
+    mixer.select(third.id, clip_id)  # it runs from 5 to 12
+    fade = lambda which: edits.fade_times(project(), clip_id, which)
+    boxes = panel.boxes
+    assert "Vocals" in panel._title.text() and boxes["in"]["start"].text() == "0:05.00"
+    type_in(boxes["in"]["end"], "0:07.5")
+    assert fade("in") == (5, 7.5) and boxes["in"]["length"].value() == 2.5
+    type_in(boxes["in"]["start"], "6")
+    assert fade("in") == (6, 7.5)
+    type_in(boxes["out"]["length"], "3")
+    assert fade("out") == (9, 12) and boxes["out"]["start"].text() == "0:09.00"
+    type_in(boxes["out"]["start"], "0:01")  # before the clip
+    assert fade("out") == (5, 12) and boxes["out"]["start"].value() == 5
+    panel.curves["out"].setCurrentIndex(1)
+    assert clip().fade_out.curve == "smooth" and clip().fade_in.curve == "linear"
+    mixer.undo()
+    assert clip().fade_out.curve == "linear" and panel.curves["out"].currentData() == "linear"
+    panel.removes["in"].click()
+    panel.removes["out"].click()
+    assert fade("in") == (5, 5) and fade("out") == (12, 12)
+
+    def drag_handle(begin, end):
+        top = 2 * ROW + 11
+        begin, end = (round(view._view.x(time)) for time in (begin, end))
+        QTest.mousePress(timeline, Qt.MouseButton.LeftButton, pos=QPoint(begin, top))
+        for x in ((begin + end) // 2, end):
+            QTest.mouseMove(timeline, QPoint(x, top))
+            pause(0.02)
+        QTest.mouseRelease(timeline, Qt.MouseButton.LeftButton, pos=QPoint(end, top))
+
+    drag_handle(5 + 2 * near, 6.1)
+    drag_handle(12 - 2 * near, 10.1)
+    assert fade("in") == (5, 6) and fade("out") == (10, 12)  # snapped to the beat
+    drag_handle(6, 8)
+    assert fade("in") == (5, 8) and (clip().start, clip().length) == (5, 7)
+    QTest.keyClick(window, Qt.Key.Key_F)
+    assert not panel.isVisible()
+    for which in ("in", "out"):
+        mixer.edit(edits.set_fade(project(), clip_id, which, 0, 0))
+    print("PASS  fades by typing and by handle, for a clip and the whole mix")
+
     view.seek(8)
     QTest.keyClick(window, Qt.Key.Key_S)
     track = project().track(third.id)

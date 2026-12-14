@@ -31,6 +31,7 @@ ACTIVITY = {
     "set_track_effects": "Changing a track's effects…",
     "delete_track": "Deleting a track…",
     "edit_clip": "Editing a clip…",
+    "set_fade": "Setting a fade…",
     "set_master": "Changing the master…",
     "mixer_playback": "Controlling playback…",
     "set_mixer_loop": "Setting the loop…",

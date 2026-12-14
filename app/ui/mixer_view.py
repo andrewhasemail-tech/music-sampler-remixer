@@ -120,6 +120,7 @@ class TrackHeader(QFrame):
 
 class MixerView(QWidget):
     want_stem_lab = Signal()
+    fade_toggled = Signal()
 
     def __init__(self, session, say):
         super().__init__()
@@ -156,6 +157,9 @@ class MixerView(QWidget):
         self._split = button("Split", "Cut the selected clip at the playhead (S)", self.split)
         self._duplicate = button("Duplicate", "Copy the selected clip (Ctrl+D)", self.duplicate)
         self._delete = button("Delete", "Delete the selected clip (Del)", self.delete)
+        self.fade = QPushButton("Fade", objectName="loop", checkable=True)
+        self.fade.setToolTip("Fade the selected clip, or the whole mix, in or out (F)")
+        self.fade.toggled.connect(lambda: self.fade_toggled.emit())
         self._snap = QCheckBox("Snap")
         self._snap.setToolTip("Line clips up with the beat when you drag them")
         self._snap.toggled.connect(
@@ -181,7 +185,8 @@ class MixerView(QWidget):
             files.addWidget(made)
         tools = QHBoxLayout()
         tools.setSpacing(6)
-        for made in (self._undo, self._redo, self._split, self._duplicate, self._delete):
+        for made in (self._undo, self._redo, self._split, self._duplicate, self._delete,
+                     self.fade):
             tools.addWidget(made)
         tools.addStretch()
         tools.addWidget(self._snap)
@@ -305,7 +310,7 @@ class MixerView(QWidget):
         for keys, action in (
                 ("Ctrl+Z", self.session.undo), ("Ctrl+Y", self.session.redo),
                 ("Ctrl+Shift+Z", self.session.redo), ("Ctrl+D", self.duplicate), ("S", self.split),
-                ("L", self.loop_clip), ("Delete", self.delete), ("Ctrl+S", self.save), ("Ctrl+O", self.open)):
+                ("F", self.fade.toggle), ("L", self.loop_clip), ("Delete", self.delete), ("Ctrl+S", self.save), ("Ctrl+O", self.open)):
             shortcut = QShortcut(QKeySequence(keys), self, context=Qt.ShortcutContext.WindowShortcut)
             shortcut.activated.connect(action)
             self._shortcuts.append(shortcut)

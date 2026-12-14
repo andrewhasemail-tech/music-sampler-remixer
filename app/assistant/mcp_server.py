@@ -135,7 +135,8 @@ def export(
 @server.tool(structured_output=False)
 def get_mixer() -> str:
     """Get the Mixer: every track with its id, name, volume, pan, mute, solo, effects and clips,
-    the master settings, tempo in BPM, length and playback. Check it before changing the mix."""
+    the master settings, tempo in BPM, length, playback, and which track and clip the user has
+    selected ("this track" usually means that one). Check it before changing the mix."""
     return call("get_mixer")
 
 
@@ -195,6 +196,21 @@ def edit_clip(
     timeline: where the clip should begin (move), where its left or right edge should be
     (trim_start, trim_end) or where to cut it (split). A duplicate goes right after the clip."""
     return call("edit_clip", clip=clip, action=action, seconds=seconds)
+
+
+@server.tool(structured_output=False)
+def set_fade(
+    which: Literal["in", "out"],
+    start_seconds: float,
+    end_seconds: float,
+    clip: str | None = None,
+    curve: Literal["linear", "smooth", "exponential"] = "smooth",
+) -> str:
+    """Fade a clip in or out, or the whole mix if no clip is given. Both are times on the mixer's
+    timeline, within the clip. A fade in normally starts where the clip starts, and a fade out ends
+    where it ends; there is silence beyond them. The same time twice removes the fade."""
+    return call("set_fade", which=which, start_seconds=start_seconds, end_seconds=end_seconds,
+                clip=clip, curve=curve)
 
 
 @server.tool(structured_output=False)

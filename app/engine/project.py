@@ -26,6 +26,22 @@ EXTENSION = ".msrproj"
 SHORTEST = 0.05  # seconds
 
 
+CURVES = ("linear", "smooth", "exponential")
+
+
+@dataclass(frozen=True)
+class Fade:
+    """A fade at one end of a clip or of the whole mix, measured from that end."""
+    gap: float = 0.0      # silence between the end and the fade, in seconds
+    length: float = 0.0   # 0 means no fade
+    curve: str = "linear"
+
+    def fitted(self, total):
+        """The (gap, length) that fit in something `total` seconds long."""
+        gap = min(self.gap, total)
+        return gap, min(self.length, total - gap)
+
+
 @dataclass(frozen=True)
 class Clip:
     """A section of an audio file, placed on the timeline."""
@@ -34,6 +50,8 @@ class Clip:
     start: float    # where it begins on the timeline, in seconds
     offset: float   # where it begins in the file
     length: float   # how much of the file it uses, before any tempo change
+    fade_in: Fade = Fade()   # also before any tempo change
+    fade_out: Fade = Fade()
 
 
 @dataclass(frozen=True)
@@ -64,6 +82,8 @@ class Master:
     compressor: float = 0.0  # 0 to 1
     reverb: float = 0.0      # 0 to 1
     limiter: bool = True
+    fade_in: Fade = Fade()   # from the start of the mix
+    fade_out: Fade = Fade()  # from the end of the mix
 
 
 @dataclass(frozen=True)
@@ -207,9 +227,9 @@ def split_clip(project, clip_id, time):
     if cut < SHORTEST or cut > clip.length - SHORTEST:
         return project
     return _change_clip(
-        project, clip_id, replace(clip, length=cut),
+        project, clip_id, replace(clip, length=cut, fade_out=Fade()),
         replace(clip, id=_new_id(project, "c"), start=time, offset=clip.offset + cut,
-                length=clip.length - cut))
+                length=clip.length - cut, fade_in=Fade()))
 
 
 def duplicate_clip(project, clip_id):
@@ -235,6 +255,46 @@ def set_effects(project, track_id, effects):
     clips = track.clips if ratio == 1 else tuple(
         replace(clip, start=first + (clip.start - first) * ratio) for clip in track.clips)
     return change_track(project, track_id, effects=effects, clips=clips)
+
+
+# Fades, given as times on the timeline. A clip id of None means the whole mix.
+
+def fade_limits(project, clip_id):
+    if clip_id is None:
+        return 0.0, project.end
+    track, clip = project.find(clip_id)
+    return clip.start, track.clip_end(clip)
+
+
+def get_fade(project, clip_id, which):
+    owner = project.master if clip_id is None else project.find(clip_id)[1]
+    return owner.fade_in if which == "in" else owner.fade_out
+
+
+def fade_times(project, clip_id, which):
+    """When a fade starts and ends. Both are at the clip's edge if there is none."""
+    low, high = fade_limits(project, clip_id)
+    tempo = 1.0 if clip_id is None else project.find(clip_id)[0].effects.tempo
+    gap, length = (part / tempo for part in
+                   get_fade(project, clip_id, which).fitted((high - low) * tempo))
+    return (low + gap, low + gap + length) if which == "in" else (high - gap - length, high - gap)
+
+
+def set_fade(project, clip_id, which, start, end, curve="linear"):
+    """Fade from `start` to `end`. Outside a fade in or out there is silence up to the edge.
+    The same time twice removes the fade."""
+    low, high = fade_limits(project, clip_id)
+    start, end = max(low, min(start, high)), max(low, min(end, high))
+    tempo = 1.0 if clip_id is None else project.find(clip_id)[0].effects.tempo
+    if end - start < 0.005:
+        fade = Fade()
+    else:
+        gap = start - low if which == "in" else high - end
+        fade = Fade(gap * tempo, (end - start) * tempo, curve)
+    change = {"fade_in" if which == "in" else "fade_out": fade}
+    if clip_id is None:
+        return replace(project, master=replace(project.master, **change))
+    return _change_clip(project, clip_id, replace(project.find(clip_id)[1], **change))
 
 
 def snap_time(project, time):
@@ -274,6 +334,13 @@ def _build(kind, data, **extra):
     return kind(**values, **extra)
 
 
+def _fades(data):
+    fades = {name: _build(Fade, data.get(name, {})) for name in ("fade_in", "fade_out")}
+    if any(f.curve not in CURVES or f.gap < 0 or f.length < 0 for f in fades.values()):
+        raise ValueError("fade")
+    return fades
+
+
 def from_json(data):
     try:
         if data["format"] != 1:
@@ -281,7 +348,7 @@ def from_json(data):
         data = data["project"]
         tracks = []
         for item in data["tracks"]:
-            clips = tuple(_build(Clip, clip) for clip in item["clips"])
+            clips = tuple(_build(Clip, clip, **_fades(clip)) for clip in item["clips"])
             effects = _build(StemSettings, item["effects"])
             track = _build(Track, item, clips=clips, effects=effects)
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", track.color) or not 0.5 <= effects.tempo <= 2:
@@ -292,7 +359,8 @@ def from_json(data):
                         or clip.start < 0 or clip.offset < 0:
                     raise ValueError("clip")
             tracks.append(track)
-        project = _build(Project, data, tracks=tuple(tracks), master=_build(Master, data["master"]))
+        project = _build(Project, data, tracks=tuple(tracks),
+                         master=_build(Master, data["master"], **_fades(data["master"])))
         ids = [t.id for t in tracks] + [c.id for t in tracks for c in t.clips]
         if len(set(ids)) != len(ids) or not all(re.fullmatch(r"[tc]\d+", i) for i in ids):
             raise ValueError("ids")

@@ -24,14 +24,17 @@ Double-click **Music Sampler Remixer** on the desktop, or `run.bat` in this fold
 
 1. Drag a clip to move it, or its edges to trim it. Parts can come from different songs.
 2. Click a track to change its effects on the right. Set its volume and pan on the left.
-3. The bar at the bottom is the master. **Effects** shows its EQ, compressor, reverb and limiter.
-4. **Export mix** saves everything as you hear it, in MP3, WAV, FLAC, OGG, M4A, Opus, AIFF or WMA.
+3. Press **Fade** to fade the selected clip, or the whole mix, in or out. Type when the fade starts
+   and ends, or drag the round handles at a clip's top corners.
+4. The bar at the bottom is the master. **Effects** shows its EQ, compressor, reverb and limiter.
+5. **Export mix** saves everything as you hear it, in MP3, WAV, FLAC, OGG, M4A, Opus, AIFF or WMA.
 
 | Key | Does |
 | --- | --- |
 | Space | Play or pause |
 | S | Split the selected clip at the playhead |
 | L | Loop the selected clip |
+| F | Show the fade times |
 | Ctrl+D, Delete | Duplicate or delete the selected clip |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+S, Ctrl+O | Save or open a mix |
