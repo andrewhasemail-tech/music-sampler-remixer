@@ -140,10 +140,6 @@ def main():
     level = np.sqrt((back ** 2).mean()) / np.sqrt((stems["bass"] ** 2).mean())
     check("separate bass file has the bass at its volume", abs(level - 0.5) < 0.03, f"{level:.2f}")
 
-    exporting.save_choice(folder, channels)
-    check("export choice is remembered, and is everything by default",
-          exporting.load_choice(folder, stems) == ["drums", "bass"]
-          and exporting.load_choice(work, stems) == list(stems))
     try:
         exporting.export_mix(stems, {n: Channel(export=False) for n in stems}, path, "WAV", "High")
         check("choosing nothing gives a clear error", False)

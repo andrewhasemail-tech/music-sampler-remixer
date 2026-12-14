@@ -14,6 +14,7 @@ Double-click **Music Sampler Remixer** on the desktop, or `run.bat` in this fold
    Use M to mute and S to solo. Space plays and pauses.
 4. Use the **Export** button on each track to choose what gets exported.
    **Match playback** sets them to what you can hear. Mute and solo only affect playback.
+   Opening a song always starts with every control at its default.
 5. Click **Export** at the top to save the chosen parts as one mix or as separate
    files, in MP3, WAV, FLAC, OGG, M4A, Opus, AIFF or WMA.
 

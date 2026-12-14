@@ -1,10 +1,9 @@
-"""Exporting chosen stems, and remembering the choice for each song.
+"""Exporting the chosen stems.
 
 Only the export toggles decide what is exported. Mute and solo are for
 listening and have no effect here.
 """
 
-import json
 import re
 
 import numpy as np
@@ -46,18 +45,3 @@ def export_separate(tracks, channels, folder, song_name, format_name, quality):
         path: io.export(tracks[name] * np.float32(channels[name].volume), path, format_name, quality)
         for name, path in paths.items()
     }
-
-
-def save_choice(folder, channels):
-    """Keep the export choice next to the song's cached stems."""
-    (folder / "project.json").write_text(
-        json.dumps({"export": chosen(channels)}), encoding="utf-8")
-
-
-def load_choice(folder, names):
-    """Return the stems chosen last time, or all of them."""
-    try:
-        saved = json.loads((folder / "project.json").read_text(encoding="utf-8"))["export"]
-        return [name for name in names if name in saved]
-    except (OSError, ValueError, KeyError, TypeError):
-        return list(names)

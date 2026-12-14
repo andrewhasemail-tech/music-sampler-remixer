@@ -1,6 +1,5 @@
 """The main window."""
 
-import logging
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -34,7 +33,6 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.song = None            # Path of the open song
-        self.folder = None          # where this song's stems are cached
         self.stems = {}             # separated stems without effects
         self.settings = {}          # what each stem should sound like
         self.rendered_with = {}     # the settings each playing stem was made with
@@ -210,18 +208,18 @@ class MainWindow(QMainWindow):
             audio = io.decode(path)
             folder = separation.cache_folder(path)
             stems = separation.load_stems(folder) if separation.is_cached(folder) else None
-            return audio, folder, stems
+            return audio, stems
 
         def done(result):
-            audio, folder, stems = result
+            audio, stems = result
             self._busy = False
             self.song = path
             self._song_label.setText(path.name)
             if stems:
-                self._show_stems(stems, folder)
+                self._show_stems(stems)
                 self._say("Loaded the stems from last time")
             else:
-                self.stems = {}
+                self.stems, self.settings, self.rendered_with = {}, {}, {}
                 self._show_tracks({"original": audio})
                 self._say("Ready. Click Separate to split it into stems.")
             self._update_buttons()
@@ -244,9 +242,10 @@ class MainWindow(QMainWindow):
         self._update_buttons()
         self._show_error(message)
 
-    def _show_tracks(self, tracks, exported=()):
+    def _show_tracks(self, tracks):
+        """Show a newly opened song, with every control back at its default."""
         self._generation += 1
-        self.channels = {name: Channel(export=name in exported) for name in tracks}
+        self.channels = {name: Channel() for name in tracks}
         self.player.load(tracks, self.channels)
         for row in self.rows.values():
             self._rows_layout.removeWidget(row)
@@ -269,12 +268,11 @@ class MainWindow(QMainWindow):
         for name in names:
             self.rows[name].show_audio(self.player.tracks[name], duration)
 
-    def _show_stems(self, stems, folder):
+    def _show_stems(self, stems):
         self.stems = stems
-        self.folder = folder
         self.settings = {name: StemSettings() for name in stems}
         self.rendered_with = dict(self.settings)
-        self._show_tracks(stems, exporting.load_choice(folder, stems))
+        self._show_tracks(stems)
         self._select("bass")
 
     # ---- separating ----
@@ -304,7 +302,7 @@ class MainWindow(QMainWindow):
 
         def done(stems):
             self._busy = False
-            self._show_stems(stems, Path(folder))
+            self._show_stems(stems)
             self._say("Done. Click a stem to change how it sounds.")
             self._update_buttons()
 
@@ -397,10 +395,6 @@ class MainWindow(QMainWindow):
     # ---- exporting ----
 
     def _on_export_changed(self):
-        try:
-            exporting.save_choice(self.folder, self.channels)
-        except OSError:
-            logging.exception("Could not save the export choice")
         if not self._busy:
             self._say("" if exporting.chosen(self.channels) else NOTHING_CHOSEN)
         self._update_buttons()

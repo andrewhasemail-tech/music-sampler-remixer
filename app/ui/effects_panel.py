@@ -84,6 +84,7 @@ class EffectsPanel(QFrame):
 
     def clear(self):
         self._show(StemSettings(), 0)
+        self.link_tempo.setChecked(True)
         self._title.setText("Effects")
         self._title.setStyleSheet("")
         self.setEnabled(False)

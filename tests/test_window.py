@@ -19,7 +19,8 @@ import numpy as np
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.engine import io, separation
-from app.engine.mixer import Player
+from app.engine.effects import StemSettings
+from app.engine.mixer import Channel, Player
 from app.ui.export_dialog import ExportDialog
 from app.ui.main_window import MainWindow
 from app.ui.style import STYLESHEET
@@ -122,12 +123,67 @@ def main():
     assert np.allclose(np.concatenate(blocks), np.clip(expected, -1, 1), atol=1e-5)
     print("PASS  live mix matches, with drums muted")
 
-    window.song = None
-    window.open_song(song)
-    wait(lambda: window.song)
+    def change_everything():
+        for row in window.rows.values():
+            row._mute.setChecked(True)
+            row._solo.setChecked(True)
+            row._export.setChecked(False)
+            row._volume.setValue(45)
+        for name in separation.STEMS:
+            window._select(name)
+            for slider, _ in window._effects._sliders.values():
+                slider.setValue(slider.maximum() - 1)
+            window._effects._start.setValue(1)
+            window._effects._end.setValue(3)
+            window._effects._loop.setChecked(True)
+        window._effects.link_tempo.setChecked(False)
+        assert all(s != StemSettings() for s in window.settings.values())
+
+    def open_next(path):
+        window.song = None
+        window.open_song(path)
+        wait(lambda: window.song)
+
+    def assert_defaults():
+        assert all(channel == Channel() for channel in window.channels.values())
+        for row in window.rows.values():
+            assert not row._mute.isChecked() and not row._solo.isChecked()
+            assert row._export.isChecked() and row._volume.value() == 100
+        assert window._effects.link_tempo.isChecked()
+        assert window.player.position == 0
+
+    change_everything()
+    open_next(song)  # at once, while the changes are still waiting to be applied
     assert list(window.rows) == list(separation.STEMS)
-    assert [n for n, c in window.channels.items() if c.export] == ["drums", "bass"]
-    print("PASS  reopening loads saved stems and export choice")
+    assert_defaults()
+    for name in separation.STEMS:
+        window._select(name)
+        assert window._effects._settings() == StemSettings(), name
+    saved = separation.load_stems(separation.cache_folder(song))
+
+    def settle():
+        end = time.time() + 1
+        wait(lambda: time.time() > end and not window._rendering)
+
+    settle()
+    assert all(np.array_equal(window.player.tracks[n], saved[n]) for n in saved)
+    print("PASS  reopening a split song resets everything")
+
+    unsplit = work / "another.wav"
+    io.export(make_tune(5), unsplit, "WAV", "Standard")
+    shutil.rmtree(separation.cache_folder(unsplit), ignore_errors=True)
+    for during_render in (False, True):
+        open_next(song)
+        change_everything()
+        if during_render:
+            wait(lambda: window._rendering)
+        count = len(messages)
+        open_next(unsplit)
+        settle()
+        assert list(window.player.tracks) == ["original"] and len(messages) == count, messages
+        assert_defaults()
+    print("PASS  opening a new song drops unfinished changes")
+    open_next(song)
 
     (work / "bad.mp3").write_text("hello")
     window.open_song(work / "bad.mp3")
