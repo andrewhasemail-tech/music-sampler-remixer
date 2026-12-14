@@ -31,12 +31,15 @@ Double-click **Music Sampler Remixer** on the desktop, or `run.bat` in this fold
 | --- | --- |
 | Space | Play or pause |
 | S | Split the selected clip at the playhead |
+| L | Loop the selected clip |
 | Ctrl+D, Delete | Duplicate or delete the selected clip |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
 | Ctrl+S, Ctrl+O | Save or open a mix |
 | Ctrl+wheel, Shift+wheel | Zoom, scroll along |
 
-Drag along the time ruler to choose a section to loop. **Snap** lines clips up with the beat.
+To loop a section, drag along the strip above the times, drag its yellow edges, or type the times
+beside **Loop**. Double-click the strip to clear it. In the Stem Lab, drag across a waveform instead.
+**Snap** lines clips and loops up with the beat.
 
 The mix is saved by itself as you work and is there again next time. Mixes are small `.msrproj`
 files; their sounds are in `projects/clips`, about 75 MB for each full-length part. Deleting

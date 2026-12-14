@@ -30,7 +30,7 @@ TRACK_RANGES = {"volume": (0, 1.5, 100), "pan": (-1, 1, 100)}
 
 INSTANT = ("get_state", "set_volume", "set_mute", "set_solo", "set_effect", "reset_effects",
            "set_export_selection", "playback", "separate", "get_mixer", "set_track",
-           "set_track_effects", "delete_track", "edit_clip", "set_master", "mixer_playback",
+           "set_track_effects", "delete_track", "edit_clip", "set_master", "mixer_playback", "set_mixer_loop",
            "undo_mixer")
 SLOW = ("export", "send_to_mixer", "export_mix")  # these answer later
 
@@ -338,6 +338,19 @@ class Tools:
         if not self._window.mixer.project.end:
             raise ToolError("The mix is empty.")
         return _play(self._window.mixer.player, action, seconds)
+
+    def set_mixer_loop(self, on, start_seconds=None, end_seconds=None):
+        project = self._window.mixer.project
+        start = project.loop_start if start_seconds is None else start_seconds
+        end = project.loop_end if end_seconds is None else end_seconds
+        if on and not 0 <= start <= end - edits.SHORTEST:
+            raise ToolError("Give a start and an end in seconds, with the end after the start.")
+        self._window.show_page("mixer")
+        if on:
+            self._window.mixer_view.set_loop(start, end)
+        else:
+            self._window.mixer.edit(replace(project, loop_on=False))
+        return {"loop_seconds": self._window.mixer.project.loop}
 
     def undo_mixer(self, action="undo"):
         mixer = self._window.mixer

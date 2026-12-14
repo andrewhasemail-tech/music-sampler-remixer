@@ -186,6 +186,7 @@ def main():
         ("edit_clip", {"clip": "c1", "action": "split", "seconds": 4}),
         ("edit_clip", {"clip": "c1", "action": "duplicate"}),
         ("set_master", {"volume_percent": 90, "compressor_percent": 40, "limiter": False}),
+        ("set_mixer_loop", {"on": True, "start_seconds": 1, "end_seconds": 5}),
         ("mixer_playback", {"action": "seek", "seconds": 3}),
         ("get_mixer", {}),
     ])["results"]
@@ -197,6 +198,7 @@ def main():
     assert bass["effects"]["pitch"] == -3 and bass["effects"]["reverb"] == 0.1
     assert [clip["start_seconds"] for clip in drums["clips"]] == [2, 4, 8.4], drums
     assert mix["master"]["compressor"] == 0.4 and not mix["master"]["limiter"]
+    assert mix["loop_seconds"] == [1, 5]
     assert mix["position_seconds"] == 3 and window.page == "mixer"
     assert window.mixer_view._headers["t2"].volume.value() == 80
     assert not window._master_panel._limiter.isChecked()

@@ -158,6 +158,61 @@ def main():
     assert (clip().start, clip().length) == (5, 7)
     print("PASS  drag, trim, snap, undo and redo")
 
+    # ---- looping ----
+    ruler = view._ruler
+
+    def drag_x(widget, begin, end, y):
+        begin, end = (round(view._view.x(time)) for time in (begin, end))
+        QTest.mousePress(widget, Qt.MouseButton.LeftButton, pos=QPoint(begin, y))
+        for x in ((begin + end) // 2, end):
+            QTest.mouseMove(widget, QPoint(x, y))
+            pause(0.02)
+        assert view._view.loop is not None
+        QTest.mouseRelease(widget, Qt.MouseButton.LeftButton, pos=QPoint(end, y))
+        assert view._view.loop is None
+
+    loop = lambda: (project().loop_start, project().loop_end)
+    steps = project()
+    view._loop.click()  # with nothing chosen: four bars, not the whole mix
+    assert project().loop == (0, 8) and view._loop_end.value() == 8
+    QTest.mouseDClick(ruler, Qt.MouseButton.LeftButton, pos=QPoint(50, 5))
+    assert project().loop is None and loop() == (0, 0) and not view._loop.isChecked()
+    drag_x(ruler, 2.05, 6.1, 10)
+    assert project().loop == (2, 6)  # snapped to the beat
+    assert (view._loop_start.text(), view._loop_end.text()) == ("0:02.00", "0:06.00")
+    drag_x(ruler, 6, 9, 10)
+    drag_x(ruler, 2, 4, 30)
+    assert project().loop == (4, 9)  # by its edges
+    drag_x(timeline, 1, 3, 3 * ROW + 40)
+    assert project().loop == (1, 3)  # below the tracks
+
+    def type_in(box, text):
+        box.setFocus()
+        box.lineEdit().selectAll()
+        QTest.keyClicks(box.lineEdit(), text)
+        QTest.keyClick(box.lineEdit(), Qt.Key.Key_Return)
+        assert not box.hasFocus()
+
+    view._loop.click()
+    assert project().loop is None and loop() == (1, 3)
+    type_in(view._loop_end, "0:05.25")
+    type_in(view._loop_start, "2,5")
+    assert project().loop == (2.5, 5.25) and view._loop.isChecked()
+    type_in(view._loop_start, "1:05")  # past the end, so the whole section moves
+    assert project().loop == (65, 67.75)
+    view._loop_clip.click()
+    assert project().loop == (5, 12)
+    mixer.undo()
+    type_in(view._loop_start, "2")
+    type_in(view._loop_end, "3")
+    player = mixer.player
+    player.seek(2.9 * SR)
+    for _ in range(10):  # 0.23 s, so it has to wrap
+        player._callback(np.empty((1024, 2), dtype=np.float32), 1024, None, None)
+    assert player.position == round(2.9 * SR) + 10240 - SR, player.position / SR
+    mixer.edit(steps)
+    print("PASS  loop by dragging, by its edges, by typing and by clip, and playback wraps")
+
     view.seek(8)
     QTest.keyClick(window, Qt.Key.Key_S)
     track = project().track(third.id)

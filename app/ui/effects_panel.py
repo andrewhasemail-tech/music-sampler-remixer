@@ -4,11 +4,11 @@ from dataclasses import replace
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
+    QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
 
 from app.engine.effects import StemSettings
 from app.engine.project import Master
-from app.ui.controls import SliderGrid
+from app.ui.controls import SliderGrid, TimeBox
 from app.ui.style import STEM_COLORS
 
 # field, label, slider range, slider units per 1.0, how to show the value
@@ -27,6 +27,7 @@ MASTER_SLIDERS = (
     ("reverb", "Reverb", 0, 100, 100, "{:.0%}"),
 )
 TITLE_WIDTH = 230
+SHORTEST = 0.1  # seconds
 
 
 class Panel(QFrame):
@@ -68,8 +69,9 @@ class EffectsPanel(Panel):
         self.link_tempo.setChecked(True)
         self.link_tempo.setToolTip("Turn off to change one stem's speed. It will drift out of time.")
 
-        self._start = self._seconds_box("Trim start")
-        self._end = self._seconds_box("Trim end")
+        self._start, self._end = TimeBox("Section start"), TimeBox("Section end")
+        self._start.valueChanged.connect(self._on_start)
+        self._end.valueChanged.connect(self._on_end)
         trim = QHBoxLayout()
         trim.addWidget(QLabel("Keep"))
         trim.addWidget(self._start, 1)
@@ -77,18 +79,31 @@ class EffectsPanel(Panel):
         trim.addWidget(self._end, 1)
         self._loop = QCheckBox("Loop this section through the song")
         self._loop.toggled.connect(self._emit)
+        hint = QLabel("Drag across a waveform to choose the section, or type times.",
+                      objectName="hint", wordWrap=True)
         self._layout.addWidget(self.link_tempo)
+        self._layout.addWidget(hint)
         self._layout.addLayout(trim)
         self._layout.addWidget(self._loop)
         self.clear()
 
-    def _seconds_box(self, name):
-        box = QDoubleSpinBox(decimals=2, singleStep=0.25, suffix=" s")
-        box.setAccessibleName(name)
-        box.setKeyboardTracking(False)
-        box.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
-        box.valueChanged.connect(self._emit)
-        return box
+    def _on_start(self, start):
+        if not self._loading:
+            if self._end.value() < start + SHORTEST:  # it makes no sense, so use the rest
+                self._quietly(self._end, self._end.maximum())
+            self._emit()
+
+    def _on_end(self, end):
+        if not self._loading:
+            if self._start.value() > end - SHORTEST:
+                self._quietly(self._start, 0)
+            self._emit()
+
+    @staticmethod
+    def _quietly(box, value):
+        box.blockSignals(True)
+        box.setValue(value)
+        box.blockSignals(False)
 
     def clear(self):
         self._show(StemSettings(), 0)
@@ -105,8 +120,8 @@ class EffectsPanel(Panel):
     def _show(self, settings, duration):
         self._loading = True
         self._grid.show_values(settings)
-        for box in (self._start, self._end):
-            box.setRange(0, duration)
+        self._start.setRange(0, max(0, duration - SHORTEST))
+        self._end.setRange(min(SHORTEST, duration), duration)
         self._start.setValue(settings.trim_start)
         self._end.setValue(settings.trim_end or duration)
         self._loop.setChecked(settings.loop)

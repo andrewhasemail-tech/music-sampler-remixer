@@ -17,6 +17,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import numpy as np
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.engine import io, separation
@@ -82,6 +84,58 @@ def main():
     assert lengths == {round(len(before) / 1.25)}, lengths
     assert window.settings["drums"].pitch == 0
     print("PASS  pitch on bass only, tempo on all stems")
+
+    # ---- choosing a section ----
+    def drag(name, begin, end):
+        wave = window.rows[name]._waveform
+        begin, end = round(wave.x_of(begin)), round(wave.x_of(end))
+        QTest.mousePress(wave.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(begin, 20))
+        for x in ((begin + end) // 2, end):
+            QTest.mouseMove(wave.viewport(), QPoint(x, 20))
+        assert wave._region.isVisible()
+        QTest.mouseRelease(wave.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(end, 20))
+
+    def rendered():
+        wait(lambda: window.rendered_with == window.settings and not window._rendering)
+
+    def type_in(box, text):
+        box.setFocus()
+        box.lineEdit().selectAll()
+        QTest.keyClicks(box.lineEdit(), text)
+        QTest.keyClick(box.lineEdit(), Qt.Key.Key_Return)
+
+    app.processEvents()
+    panel, section = window._effects, lambda: (
+        window.settings["vocals"].trim_start, window.settings["vocals"].trim_end)
+    drag("vocals", 1.6, 3.2)  # the song plays at 1.25, so these are 2 and 4 in the original
+    assert window.selected == "vocals"
+    assert abs(section()[0] - 2) < 0.05 and abs(section()[1] - 4) < 0.05, section()
+    assert abs(panel._start.value() - 2) < 0.05
+    drag("vocals", 3.2, 4.8)
+    assert abs(section()[0] - 2) < 0.05 and abs(section()[1] - 6) < 0.05, section()
+    type_in(panel._start, "0:01.5")
+    type_in(panel._end, "3")
+    assert section() == (1.5, 3) and panel._end.text() == "0:03.00"
+    panel._loop.click()
+    rendered()
+    made = window.player.tracks["vocals"]
+    period = round(1.5 / 1.25 * io.SAMPLE_RATE)
+    assert len(made) == round(len(before) / 1.25)
+    wave = window.rows["vocals"]._waveform
+    assert np.allclose(wave._region.getRegion(), (1.2, 2.4), atol=0.01)
+    looped = window.stems["vocals"][round(1.5 * io.SAMPLE_RATE):3 * io.SAMPLE_RATE]
+    assert period * 1.25 - len(looped) < 2
+    QTest.mouseDClick(wave.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(60, 20))
+    assert section() == (0, 0) and not panel._loop.isChecked() and not wave._region.isVisible()
+    window.player.seek(0)
+    panel._loop.click()  # with nothing chosen
+    assert window.settings["vocals"].loop and section() == (0, 4)
+    panel._loop.click()
+    QTest.mouseDClick(wave.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(60, 20))
+    rendered()
+    QTest.mouseClick(wave.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(round(wave.x_of(2)), 20))
+    assert abs(window.player.position / io.SAMPLE_RATE - 2) < 0.05 and section() == (0, 0)
+    print("PASS  section by dragging, by its edges and by typing, and a click still seeks")
 
     window.rows["drums"]._mute.setChecked(True)
     assert all(channel.export for channel in window.channels.values())

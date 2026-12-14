@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSlider, QVBoxLayout
 
 from app.engine.io import SAMPLE_RATE
-from app.ui.controls import toggle
+from app.ui.controls import SectionDrag, toggle
 from app.ui.style import STEM_COLORS
 
 POINTS = 1200
@@ -21,9 +21,11 @@ def envelope(audio):
 
 
 class Waveform(pg.PlotWidget):
-    clicked = Signal(float)  # seconds
+    clicked = Signal(float)           # seconds
+    section_chosen = Signal(float, float)
+    section_cleared = Signal()
 
-    def __init__(self, color):
+    def __init__(self, color, sections):
         super().__init__(background=None)
         self.setStyleSheet("background: transparent; border: none;")
         self.setMenuEnabled(False)
@@ -39,6 +41,16 @@ class Waveform(pg.PlotWidget):
         self.addItem(self._top)
         self.addItem(self._bottom)
         self.addItem(pg.FillBetweenItem(self._top, self._bottom, brush=fill))
+        self._sections = sections  # whether part of it can be chosen
+        self._drag = SectionDrag(self._seconds)
+        self._shown = None         # the chosen section
+        self._region = pg.LinearRegionItem(
+            brush=pg.mkBrush(224, 176, 60, 40), pen=pg.mkPen("#e0b03c", width=2), movable=False)
+        self._region.hide()
+        self.addItem(self._region)
+        if sections:
+            self.setToolTip("Drag to choose a section, or drag its edges to change it.\n"
+                            "Double-click for the whole song again. Click to move the playhead.")
         self._playhead = pg.InfiniteLine(0, pen=pg.mkPen("#ffffff", width=1))
         self.addItem(self._playhead)
 
@@ -53,16 +65,69 @@ class Waveform(pg.PlotWidget):
     def set_playhead(self, seconds):
         self._playhead.setValue(seconds)
 
+    # ---- choosing a section ----
+
+    def show_section(self, section):
+        """Mark a section given as (start, end) in seconds, or None for no mark."""
+        self._shown = section
+        self._draw_section(section)
+
+    def _draw_section(self, section):
+        self._region.setVisible(section is not None)
+        if section is not None:
+            self._region.setRegion(section)
+
+    def _seconds(self, x):
+        low, high = self.plotItem.vb.viewRange()[0]
+        point = self.plotItem.vb.mapSceneToView(self.mapToScene(round(x), 0))
+        return min(max(low, point.x()), high)
+
+    def x_of(self, seconds):
+        """Where a time is, in pixels."""
+        scene = self.plotItem.vb.mapViewToScene(pg.Point(seconds, 0))
+        return self.mapFromScene(scene).x()
+
+    def _edge(self, x):
+        if self._shown is None:
+            return None
+        return self._drag.edge_at(x, self.x_of(self._shown[0]), self.x_of(self._shown[1]))
+
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            point = self.plotItem.vb.mapSceneToView(self.mapToScene(event.position().toPoint()))
-            self.clicked.emit(max(0.0, point.x()))
-        super().mousePressEvent(event)
+            x = event.position().x()
+            self._drag.press(x, self._shown, self._edge(x))
+
+    def mouseMoveEvent(self, event):
+        if not self._sections:
+            return
+        x = event.position().x()
+        if self._drag.move(x):
+            self._draw_section(self._drag.section)
+        elif not self._drag.active:
+            self.setCursor(Qt.CursorShape.SizeHorCursor if self._edge(x)
+                           else Qt.CursorShape.ArrowCursor)
+
+    def mouseReleaseEvent(self, event):
+        if not self._drag.active:
+            return
+        x = event.position().x()
+        section = self._drag.release(x)
+        if section is None or not self._sections:
+            self.clicked.emit(self._seconds(x))
+        elif section[1] - section[0] >= 0.1:
+            self.section_chosen.emit(*section)
+        else:
+            self._draw_section(self._shown)
+
+    def mouseDoubleClickEvent(self, _event):
+        if self._sections:
+            self.section_cleared.emit()
 
 
 class TrackRow(QFrame):
     selected = Signal(str)
     seek = Signal(float)
+    section = Signal(str, object)  # stem, and (start, end) in seconds or None for all of it
     send = Signal(str, object)  # stem, and a mixer track's id or None for a new track
 
     def __init__(self, name, channel, mixer_tracks):
@@ -116,7 +181,10 @@ class TrackRow(QFrame):
         controls.addLayout(sending)
         controls.addStretch()
 
-        self._waveform = Waveform(STEM_COLORS[name])
+        self._waveform = Waveform(STEM_COLORS[name], sections=name != "original")
+        self._waveform.section_chosen.connect(
+            lambda start, end: self.section.emit(self.name, (start, end)))
+        self._waveform.section_cleared.connect(lambda: self.section.emit(self.name, None))
         self._waveform.clicked.connect(self._on_waveform_clicked)
 
         layout = QHBoxLayout(self)
@@ -168,6 +236,9 @@ class TrackRow(QFrame):
 
     def show_audio(self, audio, duration):
         self._waveform.show_audio(audio, duration)
+
+    def show_section(self, section):
+        self._waveform.show_section(section)
 
     def set_playhead(self, seconds):
         self._waveform.set_playhead(seconds)

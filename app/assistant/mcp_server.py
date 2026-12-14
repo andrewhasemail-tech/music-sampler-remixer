@@ -220,6 +220,15 @@ def mixer_playback(action: Literal["play", "pause", "stop", "seek"], seconds: fl
 
 
 @server.tool(structured_output=False)
+def set_mixer_loop(
+    on: bool, start_seconds: float | None = None, end_seconds: float | None = None
+) -> str:
+    """Make playback of the mix repeat a section, given its times on the timeline, or turn that
+    off. It affects playback only, not exports."""
+    return call("set_mixer_loop", on=on, start_seconds=start_seconds, end_seconds=end_seconds)
+
+
+@server.tool(structured_output=False)
 def undo_mixer(action: Literal["undo", "redo"] = "undo") -> str:
     """Undo or redo the last change in the Mixer, including changes the user made."""
     return call("undo_mixer", action=action)

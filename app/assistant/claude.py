@@ -29,7 +29,7 @@ The app has two views:
   set_effect, reset_effects, set_export_selection, playback, separate, export.
 - Mixer: the main view. Stems sent from any songs become clips on tracks along a timeline, mixed
   through a master. Tools: get_mixer, send_to_mixer, set_track, set_track_effects, delete_track,
-  edit_clip, set_master, mixer_playback, undo_mixer, export_mix.
+  edit_clip, set_master, mixer_playback, set_mixer_loop, undo_mixer, export_mix.
 
 When it isn't clear which one the user means, go by view_on_screen from get_state. If the Mixer is
 on screen but empty, they mean the Stem Lab. Call tracks by their names, not their ids.

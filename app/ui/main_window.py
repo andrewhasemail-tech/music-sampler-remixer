@@ -157,7 +157,7 @@ class MainWindow(QMainWindow):
         self._pages.addWidget(lab)
 
         self._effects = EffectsPanel()
-        self._effects.changed.connect(self._on_effects_changed)
+        self._effects.changed.connect(self._on_panel_changed)
         self._track_panel = TrackPanel()
         self._track_panel.changed.connect(self._on_track_effects)
         self._master_panel = MasterPanel()
@@ -324,6 +324,7 @@ class MainWindow(QMainWindow):
         for name in tracks:
             row = TrackRow(name, self.channels[name], lambda: self.mixer.project.tracks)
             row.selected.connect(self._select)
+            row.section.connect(self._on_section)
             row.send.connect(lambda stem, track: self.send_to_mixer([stem], track))
             row.seek.connect(lambda seconds: self.player.seek(seconds * io.SAMPLE_RATE))
             self.rows[name] = row
@@ -336,6 +337,17 @@ class MainWindow(QMainWindow):
         duration = self.player.length / io.SAMPLE_RATE
         for name in names:
             self.rows[name].show_audio(self.player.tracks[name], duration)
+        self._show_sections()
+
+    def _show_sections(self):
+        for name, settings in self.settings.items():
+            section = None
+            if settings.trim_start > 0 or settings.trim_end > 0:
+                # The waveform shows the song at the tempo it was last made with.
+                tempo = self.rendered_with[name].tempo
+                end = settings.trim_end or len(self.stems[name]) / io.SAMPLE_RATE
+                section = settings.trim_start / tempo, end / tempo
+            self.rows[name].show_section(section)
 
     def _show_stems(self, stems):
         self.stems = stems
@@ -396,11 +408,37 @@ class MainWindow(QMainWindow):
         duration = len(self.stems[name]) / io.SAMPLE_RATE
         self._effects.show_stem(name, self.settings[name], duration)
 
+    def _on_section(self, name, section):
+        """A section was dragged out on a waveform, or cleared."""
+        old = self.settings[name]
+        if section is None:
+            new = replace(old, trim_start=0.0, trim_end=0.0, loop=False)
+        else:
+            tempo, length = self.rendered_with[name].tempo, len(self.stems[name]) / io.SAMPLE_RATE
+            start, end = (round(time * tempo, 2) for time in section)
+            new = replace(old, trim_start=start, trim_end=0.0 if end >= length - 0.02 else end)
+        self.change_effects(name, new)
+
+    def _on_panel_changed(self, settings):
+        old = self.settings[self.selected]
+        if settings.loop and not old.loop and not settings.trim_start and not settings.trim_end:
+            # Looping the whole song would change nothing, so begin with a short section.
+            length = len(self.stems[self.selected]) / io.SAMPLE_RATE
+            section = min(8, length / 2)
+            start = self.player.position / io.SAMPLE_RATE * self.rendered_with[self.selected].tempo
+            start = round(max(0.0, min(start, length - section)), 2)
+            self._toast.say("Drag the yellow edges on the waveform, or type times, to change the loop")
+            self.change_effects(self.selected, replace(
+                settings, trim_start=start, trim_end=round(start + section, 2)))
+            return
+        self._on_effects_changed(settings)
+
     def _on_effects_changed(self, settings):
         self.settings[self.selected] = settings
         if self._effects.link_tempo.isChecked():
             self.settings = {name: replace(old, tempo=settings.tempo)
                              for name, old in self.settings.items()}
+        self._show_sections()
         self._render_timer.start()
 
     def change_effects(self, name, settings, all_tempos=None):

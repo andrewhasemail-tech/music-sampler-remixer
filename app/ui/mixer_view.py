@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from app.engine import project as edits
 from app.engine.io import SAMPLE_RATE, AudioError
-from app.ui.controls import toggle
+from app.ui.controls import TimeBox, toggle
 from app.ui.export_dialog import MixExportDialog
 from app.ui.timeline_view import ROW, Ruler, Timeline, View
 
@@ -194,11 +194,12 @@ class MixerView(QWidget):
         tools.addWidget(button("Fit", "Show the whole mix", self.fit))
 
         self._ruler = Ruler(self.session, self._view)
-        self._ruler.seek.connect(self.seek)
-        self._ruler.loop_chosen.connect(lambda start, end: self.session.edit(replace(
-            self.session.project, loop_on=True, loop_start=start, loop_end=end)))
+        self._ruler.loop_cleared.connect(self.clear_loop)
         self._timeline = Timeline(self.session, self._view)
-        self._timeline.seek.connect(self.seek)
+        for area in (self._ruler, self._timeline):
+            area.seek.connect(self.seek)
+            area.loop_chosen.connect(self.set_loop)
+            area.loop_dragged.connect(self._redraw)
         self._timeline.zoom.connect(self._zoom)
         self._timeline.scrolled.connect(
             lambda pixels: self._scroll.setValue(self._scroll.value() + round(pixels)))
@@ -250,8 +251,14 @@ class MixerView(QWidget):
         self._play.setFixedWidth(76)
         self._stop = button("Stop", "Stop and go back to the start", self.stop, "")
         self._loop = QPushButton("Loop", objectName="loop", checkable=True)
-        self._loop.setToolTip("Repeat a section. Drag along the ruler to choose it.")
+        self._loop.setToolTip("Repeat the yellow section while playing")
         self._loop.clicked.connect(self._toggle_loop)
+        self._loop_start, self._loop_end = TimeBox("Loop start"), TimeBox("Loop end")
+        for box in (self._loop_start, self._loop_end):
+            box.setRange(0, 24 * 3600)
+        self._loop_start.valueChanged.connect(lambda time: self._type_loop(start=time))
+        self._loop_end.valueChanged.connect(lambda time: self._type_loop(end=time))
+        self._loop_clip = button("Loop clip", "Loop the selected clip (L)", self.loop_clip, "")
         self._time = QLabel(objectName="time")
         self._time.setMinimumWidth(120)
         self._master_volume = QSlider(Qt.Orientation.Horizontal, minimum=0, maximum=150)
@@ -264,12 +271,21 @@ class MixerView(QWidget):
                                       lambda: self.session.select(None), "")
         self._export = button("Export mix", "Save the whole mix as an audio file", self.export, "primary")
         self._master = QFrame(objectName="card")
-        bar = QHBoxLayout(self._master)
-        bar.setContentsMargins(14, 10, 14, 10)
+        transport = QHBoxLayout()
+        transport.setSpacing(10)
+        for widget in (self._play, self._stop, self._time):
+            transport.addWidget(widget)
+        transport.addStretch()
+        for widget in (self._loop, QLabel("from", objectName="hint"), self._loop_start,
+                       QLabel("to", objectName="hint"), self._loop_end, self._loop_clip):
+            transport.addWidget(widget)
+        bar = QHBoxLayout()
         bar.setSpacing(10)
-        for widget in (self._play, self._stop, self._loop, self._time):
-            bar.addWidget(widget)
-        bar.addStretch()
+        bars = QVBoxLayout(self._master)
+        bars.setContentsMargins(14, 10, 14, 10)
+        bars.setSpacing(10)
+        bars.addLayout(transport)
+        bars.addLayout(bar)
         bar.addWidget(QLabel("Master", objectName="heading"))
         bar.addWidget(self._master_volume, 1)
         for widget in (self._master_text, self._master_effects, self._export):
@@ -289,7 +305,7 @@ class MixerView(QWidget):
         for keys, action in (
                 ("Ctrl+Z", self.session.undo), ("Ctrl+Y", self.session.redo),
                 ("Ctrl+Shift+Z", self.session.redo), ("Ctrl+D", self.duplicate), ("S", self.split),
-                ("Delete", self.delete), ("Ctrl+S", self.save), ("Ctrl+O", self.open)):
+                ("L", self.loop_clip), ("Delete", self.delete), ("Ctrl+S", self.save), ("Ctrl+O", self.open)):
             shortcut = QShortcut(QKeySequence(keys), self, context=Qt.ShortcutContext.WindowShortcut)
             shortcut.activated.connect(action)
             self._shortcuts.append(shortcut)
@@ -324,17 +340,19 @@ class MixerView(QWidget):
 
         self._undo.setEnabled(session.can_undo)
         self._redo.setEnabled(session.can_redo)
-        for widget in (self._split, self._duplicate, self._delete):
+        for widget in (self._split, self._duplicate, self._delete, self._loop_clip):
             widget.setEnabled(session.selected_clip is not None)
         self._detect.setEnabled(session.selected_track is not None)
         self._export.setEnabled(bool(project.end) and not session.exporting)
         self._export.setText("Exporting…" if session.exporting else "Export mix")
-        for widget in (self._play, self._stop):
+        for widget in (self._play, self._stop, self._loop, self._loop_start, self._loop_end):
             widget.setEnabled(bool(project.end))
         for widget, show in (
                 (self._snap, lambda: self._snap.setChecked(project.snap)),
                 (self._bpm, lambda: self._bpm.setValue(project.bpm)),
                 (self._loop, lambda: self._loop.setChecked(project.loop_on)),
+                (self._loop_start, lambda: self._loop_start.setValue(project.loop_start)),
+                (self._loop_end, lambda: self._loop_end.setValue(project.loop_end)),
                 (self._master_volume, lambda: self._master_volume.isSliderDown()
                  or self._master_volume.setValue(round(project.master.volume * 100)))):
             widget.blockSignals(True)
@@ -422,15 +440,52 @@ class MixerView(QWidget):
         self.session.player.stop()
         self._redraw()
 
+    def set_loop(self, start, end):
+        """Choose the section to loop, and turn looping on."""
+        self.session.edit(replace(
+            self.session.project, loop_on=True, loop_start=start, loop_end=end))
+        player = self.session.player
+        if player.playing and not start <= player.position / SAMPLE_RATE < end:
+            self.seek(start)  # otherwise it might never reach the section
+
+    def clear_loop(self):
+        self.session.edit(replace(
+            self.session.project, loop_on=False, loop_start=0.0, loop_end=0.0))
+
+    def _type_loop(self, start=None, end=None):
+        project = self.session.project
+        length = project.loop_end - project.loop_start
+        if length < edits.SHORTEST:
+            length = self._usual_loop()
+        if start is not None:
+            end = project.loop_end if project.loop_end > start else start + length
+        else:
+            end = max(end, edits.SHORTEST)
+            start = project.loop_start if project.loop_start < end else max(0.0, end - length)
+        self.set_loop(start, end)
+
+    def _usual_loop(self):
+        """Four bars, or 8 seconds if the tempo isn't known."""
+        bpm = self.session.project.bpm
+        return 16 * 60 / bpm if bpm > 0 else 8.0
+
     def _toggle_loop(self, on):
         project = self.session.project
-        if on and project.loop_end - project.loop_start < edits.SHORTEST:
-            start, end = 0.0, project.end
-            if self.session.selected_clip:
-                track, clip = project.find(self.session.selected_clip)
-                start, end = clip.start, track.clip_end(clip)
-            project = replace(project, loop_start=start, loop_end=end)
-        self.session.edit(replace(project, loop_on=on))
+        if not on:
+            self.session.edit(replace(project, loop_on=False))
+        elif project.loop_end - project.loop_start >= edits.SHORTEST:
+            self.set_loop(project.loop_start, project.loop_end)
+        else:
+            # Begin with a short section at the playhead, so there are edges to drag.
+            length = min(self._usual_loop(), project.end)
+            start = min(self.session.player.position / SAMPLE_RATE, project.end - length)
+            self.set_loop(start, start + length)
+            self._say("Drag the yellow edges at the top, or type times, to change the loop")
+
+    def loop_clip(self):
+        if self.session.selected_clip:
+            track, clip = self.session.project.find(self.session.selected_clip)
+            self.set_loop(clip.start, track.clip_end(clip))
 
     # ---- editing ----
 

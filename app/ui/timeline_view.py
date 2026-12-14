@@ -9,12 +9,16 @@ from PySide6.QtWidgets import QWidget
 
 from app.engine import project as edits
 from app.engine.io import SAMPLE_RATE
+from app.ui.controls import SectionDrag
 
 ROW = 92        # height of a track
+LANE = 18       # height of the loop lane, above the times
+RULER = LANE + 30
 EDGE = 8        # how close to a clip's end counts as grabbing its edge
 TITLE = 18      # height of a clip's name
 BACKGROUND, LINE = QColor("#171a20"), QColor("#262b35")
 BEAT, BAR = QColor("#222731"), QColor("#323947")
+LOOP, LOOP_OFF = QColor("#e0b03c"), QColor("#6b7486")
 
 
 class View:
@@ -23,6 +27,7 @@ class View:
     def __init__(self):
         self.scale = 8.0   # pixels per second
         self.scroll = 0.0  # seconds at the left edge
+        self.loop = None   # the section being dragged out, if any
 
     def x(self, seconds):
         return (seconds - self.scroll) * self.scale
@@ -46,83 +51,122 @@ def beat_lines(project, view, width):
         index += step
 
 
-class Ruler(QWidget):
+class LoopArea(QWidget):
+    """Where a section to loop can be dragged out, and a click moves the playhead."""
+
     seek = Signal(float)
     loop_chosen = Signal(float, float)
+    loop_dragged = Signal()
 
     def __init__(self, session, view):
         super().__init__()
         self._session, self._view = session, view
-        self._pressed = None
-        self._loop = None  # being dragged
-        self.setFixedHeight(30)
-        self.setToolTip("Click to move the playhead. Drag to choose a section to loop.")
+        self._section = SectionDrag(
+            lambda x: edits.snap_time(session.project, view.seconds(x)))
+        self.setMouseTracking(True)
+
+    def _loop_edge(self, x):
+        project = self._session.project
+        return self._section.edge_at(
+            x, self._view.x(project.loop_start), self._view.x(project.loop_end))
+
+    def _press_section(self, x, edge=None):
+        project = self._session.project
+        self._section.press(x, (project.loop_start, project.loop_end), edge)
+
+    def _move_section(self, x):
+        if self._section.move(x):
+            self._view.loop = self._section.section
+            self.loop_dragged.emit()
+
+    def _release_section(self, x):
+        section, self._view.loop = self._section.release(x), None
+        if section is None:
+            self.seek.emit(max(0.0, self._view.seconds(x)))
+        elif section[1] - section[0] >= edits.SHORTEST:
+            self.loop_chosen.emit(*section)
+        self.loop_dragged.emit()
+
+
+class Ruler(LoopArea):
+    loop_cleared = Signal()
+
+    def __init__(self, session, view):
+        super().__init__(session, view)
+        self.setFixedHeight(RULER)
+        self.setToolTip("Drag to choose a section to loop, or drag its edges to change it.\n"
+                        "Double-click to clear it. Click to move the playhead.")
 
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.fillRect(self.rect(), BACKGROUND)
         view, project = self._view, self._session.project
-        loop = self._loop or (project.loop_start, project.loop_end)
+        painter.fillRect(QRectF(0, 0, self.width(), LANE - 2), QColor("#20242d"))
+        loop = view.loop or (project.loop_start, project.loop_end)
         if loop[1] > loop[0]:
-            color = QColor("#e0b03c" if project.loop_on or self._loop else "#6b7486")
-            color.setAlpha(90)
-            painter.fillRect(QRectF(view.x(loop[0]), 0, (loop[1] - loop[0]) * view.scale, 30), color)
+            color = QColor(LOOP if project.loop_on or view.loop else LOOP_OFF)
+            box = QRectF(view.x(loop[0]), 0, (loop[1] - loop[0]) * view.scale, LANE - 2)
+            painter.fillRect(box, color)
+            painter.setPen(QColor("#14161b"))
+            if box.width() > 60:
+                shown = box.intersected(QRectF(self.rect()))
+                painter.drawText(shown, Qt.AlignmentFlag.AlignCenter,
+                                 "Loop" if project.loop_on or view.loop else "Loop is off")
+            for x in (box.left(), box.right()):  # the edges to drag
+                painter.fillRect(QRectF(x - 2, 0, 4, RULER), color)
+        else:
+            painter.setPen(QColor("#8b93a1"))
+            painter.drawText(QRectF(6, 0, self.width() - 12, LANE - 2),
+                             Qt.AlignmentFlag.AlignVCenter, "Drag here to choose a section to loop")
         step = next((s for s in (0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300)
                      if s * view.scale >= 62), 600)
         time = math.floor(view.scroll / step) * step
         while (x := view.x(time)) <= self.width():
             painter.setPen(QColor("#4a5160"))
-            painter.drawLine(QLineF(x, 20, x, 30))
+            painter.drawLine(QLineF(x, RULER - 10, x, RULER))
             painter.setPen(QColor("#8b93a1"))
             label = f"{int(time) // 60}:{time % 60:04.1f}" if step < 1 else \
                 f"{int(time) // 60}:{int(time) % 60:02d}"
-            painter.drawText(QRectF(x + 4, 4, 70, 18), label)
+            painter.drawText(QRectF(x + 4, LANE + 4, 70, 18), label)
             time = round(time + step, 3)
         x = view.x(self._session.player.position / SAMPLE_RATE)
         marker = QPainterPath()
-        marker.moveTo(x - 6, 18)
-        marker.lineTo(x + 6, 18)
-        marker.lineTo(x, 30)
+        marker.moveTo(x - 6, RULER - 12)
+        marker.lineTo(x + 6, RULER - 12)
+        marker.lineTo(x, RULER)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.fillPath(marker, QColor("#ffffff"))
 
-    def _time(self, event):
-        return edits.snap_time(self._session.project, self._view.seconds(event.position().x()))
-
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self._pressed = event.position().x()
+            x = event.position().x()
+            self._press_section(x, self._loop_edge(x))
 
     def mouseMoveEvent(self, event):
-        if self._pressed is not None and abs(event.position().x() - self._pressed) > 5:
-            start = edits.snap_time(self._session.project, self._view.seconds(self._pressed))
-            self._loop = tuple(sorted((start, self._time(event))))
-            self.update()
+        x = event.position().x()
+        self._move_section(x)
+        if not self._section.active:
+            self.setCursor(Qt.CursorShape.SizeHorCursor if self._loop_edge(x)
+                           else Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, event):
-        if self._pressed is None:
-            return
-        loop, self._loop, self._pressed = self._loop, None, None
-        if loop and loop[1] - loop[0] >= edits.SHORTEST:
-            self.loop_chosen.emit(*loop)
-        else:
-            self.seek.emit(max(0.0, self._view.seconds(event.position().x())))
-        self.update()
+        if self._section.active:
+            self._release_section(event.position().x())
+
+    def mouseDoubleClickEvent(self, _event):
+        self.loop_cleared.emit()
 
 
-class Timeline(QWidget):
-    seek = Signal(float)
+class Timeline(LoopArea):
     zoom = Signal(float, float)  # factor, x to stay put
     scrolled = Signal(float)     # pixels
 
     def __init__(self, session, view):
-        super().__init__()
-        self._session, self._view = session, view
+        super().__init__(session, view)
         self._drag = None      # (what, clip id, seconds between the clip's start and the mouse)
         self._preview = None   # the project as it would be if the drag ended now
         self._moved = False
         self._playhead = 0.0
-        self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)  # clicking here ends typing elsewhere
 
     # ---- drawing ----
@@ -156,10 +200,13 @@ class Timeline(QWidget):
                 self._draw_clip(painter, area, track, clip, top)
             painter.setPen(LINE)
             painter.drawLine(QLineF(area.left(), top + ROW - 0.5, area.right() + 1, top + ROW - 0.5))
-        loop = project.loop
+        loop = self._view.loop or project.loop
         if loop:
             painter.fillRect(QRectF(self._view.x(loop[0]), 0, (loop[1] - loop[0]) * self._view.scale,
-                                    self.height()), QColor(224, 176, 60, 18))
+                                    self.height()), QColor(224, 176, 60, 22))
+            painter.setPen(LOOP)
+            for x in (self._view.x(loop[0]), self._view.x(loop[1])):
+                painter.drawLine(QLineF(x, area.top(), x, area.bottom() + 1))
         painter.setPen(QPen(QColor("#ffffff"), 1))
         x = round(self._view.x(self._session.player.position / SAMPLE_RATE)) + 0.5
         painter.drawLine(QLineF(x, area.top(), x, area.bottom() + 1))
@@ -237,12 +284,15 @@ class Timeline(QWidget):
         if track is not None:
             self._session.select(track.id, clip.id if clip else None)
         if clip is None:
-            self.seek.emit(max(0.0, self._view.seconds(event.position().x())))
+            self._press_section(event.position().x())
             return
         self._drag = (what, clip.id, self._view.seconds(event.position().x()) - clip.start)
         self._pressed, self._moved = event.position().x(), False
 
     def mouseMoveEvent(self, event):
+        if self._section.active:
+            self._move_section(event.position().x())
+            return
         if self._drag is None:
             what = self._hit(event.position())[2]
             self.setCursor({"start": Qt.CursorShape.SizeHorCursor, "end": Qt.CursorShape.SizeHorCursor,
@@ -266,6 +316,9 @@ class Timeline(QWidget):
         return change(project, clip_id, edits.snap_time(project, time))
 
     def mouseReleaseEvent(self, event):
+        if self._section.active:
+            self._release_section(event.position().x())
+            return
         if self._drag is None:
             return
         result = self._dragged(event.position().x()) if self._moved else None

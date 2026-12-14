@@ -33,6 +33,7 @@ ACTIVITY = {
     "edit_clip": "Editing a clip…",
     "set_master": "Changing the master…",
     "mixer_playback": "Controlling playback…",
+    "set_mixer_loop": "Setting the loop…",
     "undo_mixer": "Undoing…",
     "export_mix": "Exporting the mix…",
 }
