@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.engine import io, separation
 from app.engine.mixer import Player
+from app.ui.export_dialog import ExportDialog
 from app.ui.main_window import MainWindow
 from app.ui.style import STYLESHEET
 from test_pipeline import make_tune
@@ -81,6 +82,28 @@ def main():
     print("PASS  pitch on bass only, tempo on all stems")
 
     window.rows["drums"]._mute.setChecked(True)
+    assert all(channel.export for channel in window.channels.values())
+    window._match_button.click()
+    assert [n for n, c in window.channels.items() if c.export] == ["bass", "vocals", "other"]
+    for name in ("bass", "vocals", "other"):
+        window.rows[name]._export.click()
+    assert not window._export_button.isEnabled() and window._export_button.toolTip()
+    window.rows["drums"]._export.click()
+    window.rows["bass"]._export.click()
+    assert window._export_button.isEnabled()
+    print("PASS  export buttons, match playback, nothing chosen")
+
+    dialog = ExportDialog(window, window.song.stem, window.channels)
+    assert not dialog.separate
+    dialog._separate.setChecked(True)
+    assert dialog.separate
+    folder = work / "parts"
+    folder.mkdir()
+    window.export_to(folder, "FLAC", "Standard", separate=True)
+    wait(lambda: not window._busy)
+    assert sorted(p.name for p in folder.iterdir()) == ["tune_bass.flac", "tune_drums.flac"], messages
+    print("PASS  separate files")
+
     out = work / "remix.mp3"
     window.export_to(out, "MP3", "High")
     wait(lambda: not window._busy)
@@ -103,7 +126,8 @@ def main():
     window.open_song(song)
     wait(lambda: window.song)
     assert list(window.rows) == list(separation.STEMS)
-    print("PASS  reopening loads saved stems")
+    assert [n for n, c in window.channels.items() if c.export] == ["drums", "bass"]
+    print("PASS  reopening loads saved stems and export choice")
 
     (work / "bad.mp3").write_text("hello")
     window.open_song(work / "bad.mp3")

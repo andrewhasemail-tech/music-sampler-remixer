@@ -1,4 +1,4 @@
-"""Mixing stems, live for playback and offline for export."""
+"""Mixing stems live for playback."""
 
 import threading
 from dataclasses import dataclass
@@ -14,6 +14,7 @@ class Channel:
     volume: float = 1.0
     muted: bool = False
     solo: bool = False
+    export: bool = True
 
 
 def channel_gains(channels):
@@ -23,15 +24,6 @@ def channel_gains(channels):
         name: 0.0 if channel.muted or (any_solo and not channel.solo) else channel.volume
         for name, channel in channels.items()
     }
-
-
-def mixdown(tracks, channels):
-    gains = channel_gains(channels)
-    result = np.zeros((max(len(audio) for audio in tracks.values()), 2), dtype=np.float32)
-    for name, audio in tracks.items():
-        if gains[name]:
-            result[:len(audio)] += audio * np.float32(gains[name])
-    return result
 
 
 class Player:

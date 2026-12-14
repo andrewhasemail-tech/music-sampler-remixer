@@ -15,9 +15,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from app.engine import io, separation
+from app.engine import exporting, io, separation
 from app.engine.effects import StemSettings, render
-from app.engine.mixer import Channel, channel_gains, mixdown
+from app.engine.mixer import Channel, channel_gains
 
 SR = io.SAMPLE_RATE
 SECONDS = 12
@@ -116,7 +116,39 @@ def main():
     check("mute and solo", gains == {"a": 0.0, "b": 0.5, "c": 0.0})
 
     stems["bass"] = render(stems["bass"], StemSettings(pitch=-2))
-    mix = mixdown(stems, {name: Channel() for name in stems})
+    mix = sum(stems.values())
+
+    # Drums and bass only. Mute and solo must make no difference to the export.
+    channels = {"drums": Channel(muted=True), "bass": Channel(volume=0.5),
+                "vocals": Channel(export=False), "other": Channel(export=False, solo=True)}
+    path = work / "drums and bass.wav"
+    info = exporting.export_mix(stems, channels, path, "WAV", "High")[path]
+    expected = stems["drums"] + 0.5 * stems["bass"]
+    expected /= max(1.0, np.abs(expected).max() / 0.99)
+    check("mix of drums and bass only",
+          abs(info["duration"] - SECONDS) < 0.01 and np.allclose(io.decode(path), expected, atol=1e-3),
+          f"{info['codec']}, {info['duration']:.2f} s")
+
+    folder = work / "separate"
+    folder.mkdir()
+    files = exporting.export_separate(stems, channels, folder, "My: song", "MP3", "High")
+    check("separate files, one per chosen stem",
+          sorted(p.name for p in folder.iterdir()) == ["My_ song_bass.mp3", "My_ song_drums.mp3"]
+          and len(files) == 2
+          and all(abs(io.probe(p)["duration"] - SECONDS) < 0.1 for p in files))
+    back = io.decode(folder / "My_ song_bass.mp3")[:len(audio)]
+    level = np.sqrt((back ** 2).mean()) / np.sqrt((stems["bass"] ** 2).mean())
+    check("separate bass file has the bass at its volume", abs(level - 0.5) < 0.03, f"{level:.2f}")
+
+    exporting.save_choice(folder, channels)
+    check("export choice is remembered, and is everything by default",
+          exporting.load_choice(folder, stems) == ["drums", "bass"]
+          and exporting.load_choice(work, stems) == list(stems))
+    try:
+        exporting.export_mix(stems, {n: Channel(export=False) for n in stems}, path, "WAV", "High")
+        check("choosing nothing gives a clear error", False)
+    except io.AudioError:
+        check("choosing nothing gives a clear error", True)
     for name, (extension, qualities) in io.FORMATS.items():
         for quality in qualities:
             path = work / f"mix {quality}{extension}"

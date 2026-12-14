@@ -6,6 +6,9 @@ __pycache__/
 # Test songs and separated stems
 test-audio/
 
+# Windows folder icon
+desktop.ini
+
 # Made by the app
 /cache/
 /exports/

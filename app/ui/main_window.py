@@ -1,5 +1,6 @@
 """The main window."""
 
+import logging
 import os
 from dataclasses import replace
 from pathlib import Path
@@ -10,15 +11,16 @@ from PySide6.QtWidgets import (
     QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox, QProgressBar,
     QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget)
 
-from app.engine import io, separation
+from app.engine import exporting, io, separation
 from app.engine.effects import StemSettings, render
-from app.engine.mixer import Channel, Player, mixdown
+from app.engine.mixer import Channel, Player, channel_gains
 from app.ui.effects_panel import EffectsPanel
 from app.ui.export_dialog import ExportDialog
 from app.ui.track_row import TrackRow
 from app.ui.workers import Separation, Task
 
 APP_NAME = "Music Sampler & Remixer"
+NOTHING_CHOSEN = "Turn on Export for at least one part"
 
 
 def clock(seconds):
@@ -32,6 +34,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
 
         self.song = None            # Path of the open song
+        self.folder = None          # where this song's stems are cached
         self.stems = {}             # separated stems without effects
         self.settings = {}          # what each stem should sound like
         self.rendered_with = {}     # the settings each playing stem was made with
@@ -86,6 +89,12 @@ class MainWindow(QMainWindow):
         status = QHBoxLayout()
         status.addWidget(self._status)
         status.addWidget(self._progress, 1)
+        status.addStretch()
+        self._match_button = QPushButton("Match playback")
+        self._match_button.setToolTip("Set the Export buttons to the parts you can hear now")
+        self._match_button.clicked.connect(self._match_playback)
+        self._match_button.hide()
+        status.addWidget(self._match_button)
 
         self._play_button = QPushButton("Play")
         self._play_button.setFixedWidth(80)
@@ -157,7 +166,11 @@ class MainWindow(QMainWindow):
         self._separate_button.setText("Cancel" if separating else "Separate")
         self._separate_button.setEnabled(
             separating or (idle and self.song is not None and not self.stems))
-        self._export_button.setEnabled(idle and bool(self.stems))
+        any_chosen = bool(self.stems) and bool(exporting.chosen(self.channels))
+        self._export_button.setEnabled(idle and any_chosen)
+        nothing_chosen = bool(self.stems) and not any_chosen
+        self._export_button.setToolTip(NOTHING_CHOSEN if nothing_chosen else "")
+        self._match_button.setVisible(bool(self.stems))
         for widget in (self._play_button, self._stop_button, self._position):
             widget.setEnabled(bool(self.player.tracks))
 
@@ -197,15 +210,15 @@ class MainWindow(QMainWindow):
             audio = io.decode(path)
             folder = separation.cache_folder(path)
             stems = separation.load_stems(folder) if separation.is_cached(folder) else None
-            return audio, stems
+            return audio, folder, stems
 
         def done(result):
-            audio, stems = result
+            audio, folder, stems = result
             self._busy = False
             self.song = path
             self._song_label.setText(path.name)
             if stems:
-                self._show_stems(stems)
+                self._show_stems(stems, folder)
                 self._say("Loaded the stems from last time")
             else:
                 self.stems = {}
@@ -231,9 +244,9 @@ class MainWindow(QMainWindow):
         self._update_buttons()
         self._show_error(message)
 
-    def _show_tracks(self, tracks):
+    def _show_tracks(self, tracks, exported=()):
         self._generation += 1
-        self.channels = {name: Channel() for name in tracks}
+        self.channels = {name: Channel(export=name in exported) for name in tracks}
         self.player.load(tracks, self.channels)
         for row in self.rows.values():
             self._rows_layout.removeWidget(row)
@@ -243,6 +256,7 @@ class MainWindow(QMainWindow):
         for name in tracks:
             row = TrackRow(name, self.channels[name])
             row.selected.connect(self._select)
+            row.export_changed.connect(self._on_export_changed)
             row.seek.connect(lambda seconds: self.player.seek(seconds * io.SAMPLE_RATE))
             self.rows[name] = row
             self._rows_layout.addWidget(row, 1)
@@ -255,11 +269,12 @@ class MainWindow(QMainWindow):
         for name in names:
             self.rows[name].show_audio(self.player.tracks[name], duration)
 
-    def _show_stems(self, stems):
+    def _show_stems(self, stems, folder):
         self.stems = stems
+        self.folder = folder
         self.settings = {name: StemSettings() for name in stems}
         self.rendered_with = dict(self.settings)
-        self._show_tracks(stems)
+        self._show_tracks(stems, exporting.load_choice(folder, stems))
         self._select("bass")
 
     # ---- separating ----
@@ -289,7 +304,7 @@ class MainWindow(QMainWindow):
 
         def done(stems):
             self._busy = False
-            self._show_stems(stems)
+            self._show_stems(stems, Path(folder))
             self._say("Done. Click a stem to change how it sounds.")
             self._update_buttons()
 
@@ -381,40 +396,56 @@ class MainWindow(QMainWindow):
 
     # ---- exporting ----
 
-    def _export(self):
-        dialog = ExportDialog(self, self.song.stem, list(self.stems))
-        if dialog.exec():
-            self.export_to(dialog.path, dialog.format_name, dialog.quality, dialog.stem)
+    def _on_export_changed(self):
+        try:
+            exporting.save_choice(self.folder, self.channels)
+        except OSError:
+            logging.exception("Could not save the export choice")
+        if not self._busy:
+            self._say("" if exporting.chosen(self.channels) else NOTHING_CHOSEN)
+        self._update_buttons()
 
-    def export_to(self, path, format_name, quality, stem=None):
+    def _match_playback(self):
+        for name, gain in channel_gains(self.channels).items():
+            self.rows[name].set_export(gain > 0)
+
+    def _export(self):
+        dialog = ExportDialog(self, self.song.stem, self.channels)
+        if dialog.exec():
+            self.export_to(dialog.path, dialog.format_name, dialog.quality, dialog.separate)
+
+    def export_to(self, path, format_name, quality, separate=False):
+        """Export the chosen stems: one mix to a file, or separate files to a folder."""
         # Copies, so changes made during the export don't end up in it.
         tracks, settings = dict(self.player.tracks), dict(self.settings)
         rendered_with, stems = dict(self.rendered_with), self.stems
         channels = {name: replace(channel) for name, channel in self.channels.items()}
-        if stem:
-            channels = {stem: Channel(volume=channels[stem].volume)}
+        song_name = self.song.stem
         self._start_busy("Exporting…")
 
         def work():
-            chosen = {
-                name: tracks[name] if settings[name] == rendered_with[name]
-                else render(stems[name], settings[name])
-                for name in channels}
-            return io.export(mixdown(chosen, channels), path, format_name, quality)
+            for name in exporting.chosen(channels):
+                if settings[name] != rendered_with[name]:
+                    tracks[name] = render(stems[name], settings[name])
+            if separate:
+                return exporting.export_separate(
+                    tracks, channels, path, song_name, format_name, quality)
+            return exporting.export_mix(tracks, channels, path, format_name, quality)
 
-        def done(info):
+        def done(files):
             self._busy = False
             self._update_buttons()
-            self._say(f"Exported and checked: {path.name}")
+            self._say(f"Exported and checked {len(files)} file{'s' if len(files) > 1 else ''}")
             box = QMessageBox(self)
             box.setWindowTitle("Export finished")
-            box.setText(f"Saved and checked: {path.name}\n\n{info['codec']}, "
-                        f"{clock(info['duration'])}, {info['size'] / 1048576:.1f} MB")
+            box.setText("Saved and checked:\n\n" + "\n".join(
+                f"{file.name}  ({clock(info['duration'])}, {info['size'] / 1048576:.1f} MB)"
+                for file, info in files.items()))
             show = box.addButton("Open folder", QMessageBox.ButtonRole.ActionRole)
             box.addButton("Done", QMessageBox.ButtonRole.AcceptRole)
             box.exec()
             if box.clickedButton() is show:
-                os.startfile(path.parent)
+                os.startfile(next(iter(files)).parent)
 
         self._run(work, done)
 

@@ -62,6 +62,7 @@ class Waveform(pg.PlotWidget):
 class TrackRow(QFrame):
     selected = Signal(str)
     seek = Signal(float)
+    export_changed = Signal()
 
     def __init__(self, name, channel):
         super().__init__(objectName="card")
@@ -77,6 +78,10 @@ class TrackRow(QFrame):
         self._volume.setToolTip("Volume")
         self._percent = QLabel("100%", objectName="hint")
         self._percent.setFixedWidth(38)
+        self._export = self._toggle("Export", "export", f"Include {name} when exporting", 56)
+        self._export.setChecked(channel.export)
+        self._export.setVisible(name != "original")
+        self._export.toggled.connect(self._on_export_toggled)
         self._mute.toggled.connect(self._update_channel)
         self._solo.toggled.connect(self._update_channel)
         self._volume.valueChanged.connect(self._update_channel)
@@ -85,6 +90,7 @@ class TrackRow(QFrame):
         top.addWidget(label, 1)
         top.addWidget(self._mute)
         top.addWidget(self._solo)
+        top.addWidget(self._export)
         bottom = QHBoxLayout()
         bottom.addWidget(self._volume, 1)
         bottom.addWidget(self._percent)
@@ -103,12 +109,12 @@ class TrackRow(QFrame):
         layout.addLayout(controls)
         layout.addWidget(self._waveform, 1)
         controls.setContentsMargins(0, 0, 0, 0)
-        self._volume.setFixedWidth(130)
+        self._volume.setFixedWidth(170)
 
     @staticmethod
-    def _toggle(text, object_name, tip):
+    def _toggle(text, object_name, tip, width=28):
         button = QPushButton(text, objectName=object_name, checkable=True)
-        button.setFixedSize(28, 26)
+        button.setFixedSize(width, 26)
         button.setToolTip(tip)
         button.setAccessibleName(tip)
         return button
@@ -118,6 +124,13 @@ class TrackRow(QFrame):
         self._channel.solo = self._solo.isChecked()
         self._channel.volume = self._volume.value() / 100
         self._percent.setText(f"{self._volume.value()}%")
+
+    def _on_export_toggled(self, checked):
+        self._channel.export = checked
+        self.export_changed.emit()
+
+    def set_export(self, checked):
+        self._export.setChecked(checked)
 
     def _on_waveform_clicked(self, seconds):
         self.selected.emit(self.name)

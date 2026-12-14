@@ -28,7 +28,9 @@ QPushButton:focus { border: 1px solid #60a5fa; }
 QPushButton#primary { background: #3b82f6; font-weight: 600; }
 QPushButton#primary:hover { background: #5b98f8; }
 QPushButton#primary:disabled { background: #1f232b; color: #5c6472; }
-QPushButton#mute, QPushButton#solo { padding: 0; font-weight: 600; }
+QPushButton#mute, QPushButton#solo, QPushButton#export { padding: 0; font-weight: 600; }
+QPushButton#export { color: #8b93a1; font-size: 12px; }
+QPushButton#export:checked { background: #2f855a; color: #ffffff; }
 QPushButton#mute:checked { background: #dc5a5a; }
 QPushButton#solo:checked { background: #e0b03c; color: #14161b; }
 
@@ -48,6 +50,9 @@ QComboBox QAbstractItemView { background: #262a33; selection-background-color: #
 QCheckBox::indicator { width: 14px; height: 14px; border-radius: 4px; border: 1px solid #4a5160;
     background: #262a33; }
 QCheckBox::indicator:checked { background: #3b82f6; border: 3px solid #262a33; }
+QRadioButton::indicator { width: 14px; height: 14px; border-radius: 8px; border: 1px solid #6b7486;
+    background: #262a33; }
+QRadioButton::indicator:checked { width: 8px; height: 8px; background: #ffffff; border: 4px solid #3b82f6; }
 QScrollArea, #plain { background: transparent; border: none; }
 QScrollBar:vertical { background: transparent; width: 8px; }
 QScrollBar::handle:vertical { background: #3a404c; border-radius: 4px; min-height: 30px; }

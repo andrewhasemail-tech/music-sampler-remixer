@@ -1,8 +1,10 @@
 """Start the app: python -m app.main [SONG]"""
 
+import ctypes
 import logging
 import sys
 
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 from app.engine.separation import PROJECT
@@ -18,7 +20,10 @@ def main():
         format="%(asctime)s %(levelname)s %(message)s")
     sys.excepthook = lambda *error: logging.error("Unexpected error", exc_info=error)
 
+    # Gives the app its own taskbar button and icon instead of Python's.
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MusicSamplerRemixer.App")
     app = QApplication(sys.argv)
+    app.setWindowIcon(QIcon(str(PROJECT / "assets" / "icon.ico")))
     app.setStyle("Fusion")
     app.setStyleSheet(STYLESHEET)
     window = MainWindow()
