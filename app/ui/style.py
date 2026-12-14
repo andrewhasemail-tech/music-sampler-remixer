@@ -1,0 +1,56 @@
+"""Colours and the dark theme."""
+
+STEM_COLORS = {
+    "original": "#9aa4b2",
+    "drums": "#f59e5b",
+    "bass": "#a78bfa",
+    "vocals": "#4fd1b5",
+    "other": "#60a5fa",
+}
+
+STYLESHEET = """
+* { font-family: "Segoe UI"; font-size: 13px; color: #e6e8ec; }
+QMainWindow, QDialog, QMessageBox { background: #14161b; }
+QToolTip { background: #262a33; color: #e6e8ec; border: 1px solid #3a404c; }
+
+#card { background: #1c1f26; border-radius: 10px; }
+#card[selected="true"] { background: #232833; }
+#title { font-size: 18px; font-weight: 600; }
+#heading { font-size: 14px; font-weight: 600; }
+#hint { color: #8b93a1; }
+#time { font-size: 15px; font-weight: 600; }
+
+QPushButton { background: #2a2f3a; border: none; border-radius: 6px; padding: 7px 14px; }
+QPushButton:hover { background: #363d4a; }
+QPushButton:pressed { background: #20242d; }
+QPushButton:disabled { color: #5c6472; background: #1f232b; }
+QPushButton:focus { border: 1px solid #60a5fa; }
+QPushButton#primary { background: #3b82f6; font-weight: 600; }
+QPushButton#primary:hover { background: #5b98f8; }
+QPushButton#primary:disabled { background: #1f232b; color: #5c6472; }
+QPushButton#mute, QPushButton#solo { padding: 0; font-weight: 600; }
+QPushButton#mute:checked { background: #dc5a5a; }
+QPushButton#solo:checked { background: #e0b03c; color: #14161b; }
+
+QSlider::groove:horizontal { height: 4px; background: #333945; border-radius: 2px; }
+QSlider::sub-page:horizontal { background: #60a5fa; border-radius: 2px; }
+QSlider::handle:horizontal { width: 14px; margin: -5px 0; border-radius: 7px; background: #e6e8ec; }
+QSlider::sub-page:horizontal:disabled { background: #333945; }
+QSlider::handle:horizontal:disabled { background: #4a5160; }
+
+QProgressBar { background: #2a2f3a; border: none; border-radius: 4px; height: 8px; }
+QProgressBar::chunk { background: #3b82f6; border-radius: 4px; }
+
+QLineEdit, QComboBox, QDoubleSpinBox {
+    background: #262a33; border: 1px solid #333945; border-radius: 6px; padding: 5px 8px; }
+QLineEdit:disabled, QDoubleSpinBox:disabled { color: #5c6472; }
+QComboBox QAbstractItemView { background: #262a33; selection-background-color: #3b82f6; }
+QCheckBox::indicator { width: 14px; height: 14px; border-radius: 4px; border: 1px solid #4a5160;
+    background: #262a33; }
+QCheckBox::indicator:checked { background: #3b82f6; border: 3px solid #262a33; }
+QScrollArea, #plain { background: transparent; border: none; }
+QScrollBar:vertical { background: transparent; width: 8px; }
+QScrollBar::handle:vertical { background: #3a404c; border-radius: 4px; min-height: 30px; }
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {
+    background: none; height: 0; }
+"""
