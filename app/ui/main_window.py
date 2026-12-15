@@ -9,6 +9,7 @@ import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QComboBox,
     QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QProgressBar, QPushButton, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -42,6 +43,7 @@ class MainWindow(QMainWindow):
 
         self.song = None            # Path of the open song
         self.stems = {}             # separated stems without effects
+        self.info = {}              # what is known about the split: instruments heard etc.
         self.settings = {}          # what each stem should sound like
         self._memory = {}           # each stem's slow effects, to reuse
         self.rendered_with = {}     # the settings each playing stem was made with
@@ -95,13 +97,30 @@ class MainWindow(QMainWindow):
         self._open_button.clicked.connect(self._choose_song)
         self._separate_button = QPushButton("Separate", objectName="primary")
         self._separate_button.clicked.connect(self._toggle_separation)
+        self._mode = QComboBox()
+        self._mode.addItems(["Auto", "4 parts", "6 parts"])
+        self._mode.setAccessibleName("How many parts")
+        self._mode.setToolTip(
+            "How many parts to split into.\n"
+            "Auto: listens first, and adds Guitar and Piano parts only if it hears them.\n"
+            "4 parts: drums, bass, vocals, other.\n"
+            "6 parts: drums, bass, vocals, guitar, piano, other.")
+        self._mode.currentIndexChanged.connect(lambda _index: self._update_buttons())
+        self._heard = QLabel("", objectName="hint")
+        self._heard.setToolTip("Instruments the app heard in this song")
+        self._heard.hide()
         self._export_button = QPushButton("Export to files")
         self._export_button.setToolTip("Save parts of this song without using the Mixer")
         self._export_button.clicked.connect(self._export)
         header = QHBoxLayout()
         header.addWidget(self._song_label, 1)
-        for button in (self._open_button, self._separate_button, self._export_button):
-            header.addWidget(button)
+        header.addWidget(self._open_button)
+        header.addWidget(self._mode)
+        header.addWidget(self._separate_button)
+        header.addWidget(self._export_button)
+        heard = QHBoxLayout()
+        heard.addWidget(self._heard)
+        heard.addStretch()
 
         self._rows_layout = QVBoxLayout()
         self._rows_layout.setSpacing(8)
@@ -146,6 +165,7 @@ class MainWindow(QMainWindow):
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(10)
         left.addLayout(header)
+        left.addLayout(heard)
         left.addLayout(self._rows_layout, 1)
         left.addLayout(status)
         left.addWidget(transport)
@@ -237,7 +257,8 @@ class MainWindow(QMainWindow):
         self._open_button.setEnabled(idle)
         self._separate_button.setText("Cancel" if separating else "Separate")
         self._separate_button.setEnabled(
-            separating or (idle and self.song is not None and not self.stems))
+            separating or (idle and self.song is not None and self._mode_differs()))
+        self._mode.setEnabled(idle)
         self._export_button.setEnabled(idle and bool(self.stems))
         self._send_all_button.setVisible(bool(self.stems))
         for widget in (self._play_button, self._stop_button, self._position):
@@ -278,20 +299,22 @@ class MainWindow(QMainWindow):
 
         def load():
             audio = io.decode(path)
-            folder = separation.cache_folder(path)
-            stems = separation.load_stems(folder) if separation.is_cached(folder) else None
-            return audio, stems
+            folder = separation.cached(path)
+            stems = separation.load_stems(folder) if folder else None
+            return audio, stems, folder and separation.read_info(folder)
 
         def done(result):
-            audio, stems = result
+            audio, stems, info = result
             self._busy = False
             self.song = path
             self._song_label.setText(path.name)
             self.assistant.new_song()
             if stems:
-                self._show_stems(stems)
+                self._show_stems(stems, info, path)
                 self._say("Loaded the stems from last time")
             else:
+                self.info = {}
+                self._show_heard()
                 self.stems, self.settings, self.rendered_with, self._memory = {}, {}, {}, {}
                 self._show_tracks({"original": audio})
                 self._say("Ready. Click Separate to split it into stems.")
@@ -326,7 +349,8 @@ class MainWindow(QMainWindow):
         self._empty.hide()
         self.rows = {}
         for name in tracks:
-            row = TrackRow(name, self.channels[name], lambda: self.mixer.project.tracks)
+            row = TrackRow(name, self.channels[name], lambda: self.mixer.project.tracks,
+                           self.stem_title(name))
             row.selected.connect(self._select)
             row.section.connect(self._on_section)
             row.send.connect(lambda stem, track: self.send_to_mixer([stem], track))
@@ -353,13 +377,59 @@ class MainWindow(QMainWindow):
                 section = settings.trim_start / tempo, end / tempo
             self.rows[name].show_section(section)
 
-    def _show_stems(self, stems):
+    def stem_title(self, name):
+        """A part's name as shown, such as "Other (synth, strings)"."""
+        extra = self.info.get("other") if name == "other" else None
+        return f"Other ({', '.join(extra)})" if extra else name.capitalize()
+
+    def heard_instruments(self):
+        heard = self.info.get("heard") or {}
+        found = [(level, name) for name, level in heard.items() if level >= separation.HEARD]
+        return [name for _, name in sorted(found, reverse=True)]
+
+    def _show_heard(self):
+        found = self.heard_instruments()
+        text = "   ".join(f"<span style='color:{STEM_COLORS.get(name, '#c8ced8')}'>● {name}</span>"
+                          for name in found)
+        self._heard.setText(f"Heard in this song:&nbsp;&nbsp; {text}" if found else "")
+        self._heard.setVisible(bool(found))
+
+    def _mode_differs(self):
+        """Whether Separate would give different parts from the ones shown."""
+        if not self.stems:
+            return True
+        mode = separation.MODES[self._mode.currentIndex()]
+        six = {"guitar", "piano"} <= set(self.stems)
+        return (mode == "4" and len(self.stems) > 4) or (mode == "6" and not six)
+
+    def _describe_later(self, folder, song):
+        """Listen to a song split before the app could, then name what's in Other."""
+        from app.engine import instruments
+        if not instruments.is_ready() or "heard" in self.info:
+            return
+
+        def done(info):
+            if self.song != song or not self.stems:
+                return
+            self.info = info
+            self._show_heard()
+            if "other" in self.rows:
+                self.rows["other"].set_title(self.stem_title("other"))
+
+        self._run(lambda: separation.describe(folder), done, lambda _message: None)
+
+    def _show_stems(self, stems, info=None, song=None):
+        self.info = info or {}
+        self._show_heard()
         self.stems = stems
         self.settings = {name: StemSettings() for name in stems}
         self.rendered_with = dict(self.settings)
         self._memory = {name: {} for name in stems}
         self._show_tracks(stems)
         self._select("bass")
+        folder = separation.cached(song or self.song)
+        if folder:
+            self._describe_later(folder, song or self.song)
 
     # ---- separating ----
 
@@ -370,8 +440,11 @@ class MainWindow(QMainWindow):
         else:
             self.start_separation()
 
-    def start_separation(self):
-        self._separation = Separation(self, self.song)
+    def start_separation(self, mode=None):
+        if mode is not None:
+            self._mode.setCurrentIndex(separation.MODES.index(mode))
+        mode = separation.MODES[self._mode.currentIndex()]
+        self._separation = Separation(self, self.song, mode)
         self._separation.progress.connect(
             lambda value, text: self._say(f"{text}… {value:.0%}", value))
         self._separation.succeeded.connect(self._on_separated)
@@ -389,13 +462,17 @@ class MainWindow(QMainWindow):
         self._end_separation("")
         self._start_busy("Loading stems…")
 
-        def done(stems):
+        def load():
+            return separation.load_stems(Path(folder)), separation.read_info(Path(folder))
+
+        def done(result):
+            stems, info = result
             self._busy = False
-            self._show_stems(stems)
-            self._say("Done. Click a stem to change how it sounds.")
+            self._show_stems(stems, info)
+            self._say(f"Done: {len(stems)} parts. Click one to change how it sounds.")
             self._update_buttons()
 
-        self._run(lambda: separation.load_stems(Path(folder)), done)
+        self._run(load, done)
 
     def _on_separation_failed(self, message):
         self._end_separation("")
@@ -546,7 +623,7 @@ class MainWindow(QMainWindow):
                 audio = audio * np.float32(volumes[name])
             place = start / wanted.tempo
             length = min(len(audio) / io.SAMPLE_RATE, end / wanted.tempo) - place
-            return (audio, f"{name.capitalize()} – {song}", STEM_COLORS[name],
+            return (audio, f"{self.stem_title(name)} – {song}", STEM_COLORS[name],
                     place, place, length)
 
         def parts():
@@ -559,7 +636,7 @@ class MainWindow(QMainWindow):
             return beat and (round(beat[0] * tempo, 2), beat[1] / tempo)
 
         def done():
-            what = names[0].capitalize() if len(names) == 1 else f"{len(names)} parts"
+            what = self.stem_title(names[0]) if len(names) == 1 else f"{len(names)} parts"
             self._toast.say(f"{what} added to the Mixer")
             if on_done:
                 on_done()

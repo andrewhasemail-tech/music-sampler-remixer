@@ -1,6 +1,7 @@
 # Music Sampler & Remixer
 
-A Windows desktop app that splits a song into drums, bass, vocals and other,
+A Windows desktop app that splits a song into drums, bass, vocals and other (and guitar and
+piano when it hears them),
 lets you change each part, and exports the result. Everything except the
 assistant works offline once set up.
 
@@ -13,8 +14,12 @@ Double-click **Music Sampler Remixer** on the desktop, or `run.bat` in this fold
 **Stem Lab: take a song apart**
 
 1. Open a song or video, or drop one on the window.
-2. Click **Separate**. On a laptop without an NVIDIA card this takes a bit over
-   twice the song's length. The result is saved in `cache`, so it happens once per song.
+2. Choose how many parts next to **Separate**, then click it. **Auto** listens to the song
+   first (about 10 seconds), lists the instruments it heard, and adds **Guitar** and **Piano**
+   parts only if they play. **4 parts** and **6 parts** always give that many. The Other part is
+   named after what is probably in it, such as "Other (synth, strings)". Splitting takes about
+   as long as the song, or a bit more. Each result is saved in `cache`, and switching from
+   6 parts to 4 reuses it. The Piano part is the least clean: expect some other sounds in it.
 3. Click a stem to change its gain, pitch, tempo, EQ, reverb, trim or loop.
    Use M to mute and S to solo. Opening a song always starts with every control at its default.
 4. Press **Send to Mixer** on the parts you want. They arrive as they sound now. The small arrow
@@ -65,7 +70,13 @@ Needs Python 3.11 and FFmpeg.
     .venv\Scripts\pip install torch==2.15.0 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu
     .venv\Scripts\pip install -r requirements.txt
 
-The first split downloads the Demucs model (84 MB). After that no internet is needed.
+The first split downloads the Demucs models (84 MB for 4 parts, 55 MB for 6). Hearing which
+instruments play needs PANNs CNN14 (Kong et al., 330 MB, CC BY 4.0) in `models`:
+
+    curl.exe -L -o "models\Cnn14_mAP=0.431.pth" "https://zenodo.org/records/3987831/files/Cnn14_mAP=0.431.pth?download=1"
+
+Without it, Auto uses 6 parts and drops a guitar or piano part that comes out nearly silent.
+After that no internet is needed.
 
 ## Code
 
@@ -73,7 +84,8 @@ The first split downloads the Demucs model (84 MB). After that no internet is ne
 - `app/ui`: the window
 - `app/assistant`: running Claude, and the tools it can use
 - `assets`: the icon, and the script that draws it
-- `tests`: `test_pipeline.py` and `test_mixer.py` check the engine, `test_window.py` and
+- `tests`: `test_pipeline.py` and `test_mixer.py` check the engine, `test_parts.py` checks
+  4 and 6 parts and hearing instruments, `test_window.py` and
   `test_mixer_window.py` drive the two views, `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude)
 
 If something goes wrong, look in `logs/app.log`.

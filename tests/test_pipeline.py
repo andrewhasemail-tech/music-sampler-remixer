@@ -73,7 +73,7 @@ def main():
     shutil.rmtree(separation.cache_folder(song), ignore_errors=True)
     steps = []
     started = time.time()
-    folder = separation.separate(song, lambda p, m: steps.append(p))
+    folder = separation.separate(song, "4", lambda p, m: steps.append(p))
     took = time.time() - started
     stems = separation.load_stems(folder)
     check("separation gives four stems of the right length",

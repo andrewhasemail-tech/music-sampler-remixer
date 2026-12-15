@@ -5,6 +5,8 @@ STEM_COLORS = {
     "drums": "#f59e5b",
     "bass": "#a78bfa",
     "vocals": "#4fd1b5",
+    "guitar": "#f472b6",
+    "piano": "#facc15",
     "other": "#60a5fa",
 }
 

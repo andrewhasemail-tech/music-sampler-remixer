@@ -41,7 +41,7 @@ class Separation(QObject):
     succeeded = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, parent, song):
+    def __init__(self, parent, song, mode="auto"):
         super().__init__(parent)
         self._buffer = b""
         self._folder = self._error = None
@@ -53,7 +53,7 @@ class Separation(QObject):
         self._process.finished.connect(self._finish)
         self._process.errorOccurred.connect(self._on_error)
         python = Path(sys.executable).with_name("python.exe")  # not pythonw: it has no output
-        self._process.start(str(python), ["-m", "app.engine.separation", str(song)])
+        self._process.start(str(python), ["-m", "app.engine.separation", str(song), mode])
 
     def cancel(self):
         self._cancelled = True

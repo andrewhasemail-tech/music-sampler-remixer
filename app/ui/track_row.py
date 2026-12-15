@@ -130,13 +130,15 @@ class TrackRow(QFrame):
     section = Signal(str, object)  # stem, and (start, end) in seconds or None for all of it
     send = Signal(str, object)  # stem, and a mixer track's id or None for a new track
 
-    def __init__(self, name, channel, mixer_tracks):
-        """`mixer_tracks()` lists the mixer's tracks, for the menu."""
+    def __init__(self, name, channel, mixer_tracks, title=None):
+        """`mixer_tracks()` lists the mixer's tracks, for the menu. `title` is the label shown."""
         super().__init__(objectName="card")
         self.name = name
         self._channel = channel
 
-        label = QLabel(name.capitalize(), objectName="heading")
+        label = QLabel(title or name.capitalize(), objectName="heading")
+        self.title = label.text()
+        self._label = label
         label.setStyleSheet(f"color: {STEM_COLORS[name]}")
         self._mute = toggle("M", "mute", f"Mute {name}")
         self._solo = toggle("S", "solo", f"Solo {name}")
@@ -228,6 +230,10 @@ class TrackRow(QFrame):
     def mousePressEvent(self, event):
         self.selected.emit(self.name)
         super().mousePressEvent(event)
+
+    def set_title(self, title):
+        self.title = title
+        self._label.setText(title)
 
     def set_selected(self, selected):
         self.setProperty("selected", selected)

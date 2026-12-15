@@ -144,6 +144,11 @@ class Tools:
         if window.stems:
             gains = channel_gains(window.channels)
             state["stems"] = {name: self._describe(name, gains[name] > 0) for name in window.stems}
+        heard = window.heard_instruments()
+        if heard:
+            state["instruments_heard"] = heard
+        if window.info.get("other"):
+            state["probably_in_other_stem"] = window.info["other"]
         return state
 
     def _describe(self, name, audible):
@@ -200,15 +205,15 @@ class Tools:
             raise ToolError("No song is open.")
         return _play(player, action, seconds)
 
-    def separate(self):
+    def separate(self, mode="auto"):
         window = self._window
         if window.song is None:
             raise ToolError("No song is open.")
-        if window.stems:
-            raise ToolError("This song is already split into stems.")
         if not window.idle:
             raise ToolError("The app is busy. Separation may already be running.")
-        window.start_separation()
+        if window.stems and (mode == "auto" or {"4": 4, "6": 6}[mode] == len(window.stems)):
+            raise ToolError(f"This song is already split into {len(window.stems)} stems.")
+        window.start_separation(mode)
         minutes = 2.3 * window.player.length / io.SAMPLE_RATE / 60
         return {"started": True, "estimated_minutes": round(minutes, 1)}
 

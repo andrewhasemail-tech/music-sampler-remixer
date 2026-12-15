@@ -12,7 +12,8 @@ from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
 
-Stem = Literal["drums", "bass", "vocals", "other"]
+# Guitar and piano exist only when the song was split into 6 parts: get_state lists the stems.
+Stem = Literal["drums", "bass", "vocals", "guitar", "piano", "other"]
 Format = Literal["MP3", "WAV", "FLAC", "OGG Vorbis", "M4A (AAC)", "Opus", "AIFF", "WMA"]
 
 server = MCPServer("remixer")
@@ -114,10 +115,12 @@ def playback(action: Literal["play", "pause", "stop", "seek"], seconds: float = 
 
 
 @server.tool(structured_output=False)
-def separate() -> str:
+def separate(mode: Literal["auto", "4", "6"] = "auto") -> str:
     """Start splitting the open song into stems. It runs in the background and takes a bit over
-    twice the song's length. Only needed when get_state says the song is not split yet."""
-    return call("separate")
+    twice the song's length. Mode "4" gives drums, bass, vocals and other. Mode "6" also gives
+    guitar and piano. "auto" listens first and adds guitar and piano only if it hears them. Can
+    also re-split a song that is already split, to get 4 or 6 parts instead."""
+    return call("separate", mode=mode)
 
 
 @server.tool(structured_output=False)
