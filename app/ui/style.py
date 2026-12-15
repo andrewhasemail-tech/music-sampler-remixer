@@ -32,6 +32,10 @@ QToolTip { background: #262a33; color: #e6e8ec; border: 1px solid #3a404c; }
 #card[selected="true"] { background: #232833; }
 #title { font-size: 18px; font-weight: 600; }
 #heading { font-size: 14px; font-weight: 600; }
+#subheading { font-weight: 600; color: #c8ced8; padding-top: 4px; }
+QPushButton#option { padding: 0 6px; }
+QPushButton#option:checked { background: #3b82f6; }
+QPushButton#record { color: #f87171; font-weight: 600; }
 #hint { color: #8b93a1; }
 #time { font-size: 15px; font-weight: 600; }
 #toast { background: #2f855a; color: #ffffff; border-radius: 8px; padding: 10px 18px;
@@ -86,9 +90,9 @@ QSlider::handle:horizontal:disabled { background: #4a5160; }
 QProgressBar { background: #2a2f3a; border: none; border-radius: 4px; height: 8px; }
 QProgressBar::chunk { background: #3b82f6; border-radius: 4px; }
 
-QLineEdit, QComboBox, QDoubleSpinBox {
+QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox {
     background: #262a33; border: 1px solid #333945; border-radius: 6px; padding: 5px 8px; }
-QLineEdit:disabled, QDoubleSpinBox:disabled { color: #5c6472; }
+QLineEdit:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled { color: #5c6472; }
 QComboBox QAbstractItemView { background: #262a33; selection-background-color: #3b82f6; }
 QCheckBox::indicator { width: 14px; height: 14px; border-radius: 4px; border: 1px solid #4a5160;
     background: #262a33; }

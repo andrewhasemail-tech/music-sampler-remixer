@@ -13,7 +13,8 @@ from dataclasses import asdict, replace
 from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QHostAddress, QTcpServer
 
-from app.engine import exporting, io, project as edits, separation
+from app.engine import exporting, io, project as edits, separation, synth
+from app.ui import synth_view
 from app.engine.effects import StemSettings
 from app.engine.mixer import channel_gains
 from app.engine.separation import PROJECT
@@ -31,8 +32,9 @@ TRACK_RANGES = {"volume": (0, 1.5, 100), "pan": (-1, 1, 100)}
 INSTANT = ("get_state", "set_volume", "set_mute", "set_solo", "set_effect", "reset_effects",
            "set_export_selection", "playback", "separate", "split_drums", "get_mixer", "set_track",
            "set_track_effects", "delete_track", "edit_clip", "set_master", "mixer_playback", "set_mixer_loop", "set_fade",
-           "undo_mixer")
-SLOW = ("export", "send_to_mixer", "export_mix")  # these answer later
+           "undo_mixer", "get_synth", "set_synth", "make_synth_pattern", "synth_playback",
+           "export_synth_midi")
+SLOW = ("export", "send_to_mixer", "export_mix", "send_synth_to_mixer")  # these answer later
 
 
 class ToolError(Exception):
@@ -127,7 +129,7 @@ class Tools:
 
     def get_state(self):
         window = self._window
-        shown = {"view_on_screen": "Mixer" if window.page == "mixer" else "Stem Lab",
+        shown = {"view_on_screen": {"mixer": "Mixer", "lab": "Stem Lab", "synth": "Synth"}[window.page],
                  "mixer_tracks": len(window.mixer.project.tracks)}
         if window.song is None:
             return {**shown, "song": None, "note": "No song is open in the Stem Lab. The user can "
@@ -416,6 +418,79 @@ class Tools:
         path = _free_path(exporting.safe_name(mixer.name), _check_format(format, quality))
         mixer.export(path, format, quality, _saved(reply),
                      lambda message: reply({"error": message}))
+
+    # ---- the synth ----
+
+    def get_synth(self):
+        view = self._window.synth
+        notes = view.notes
+        return {
+            "presets": list(synth.PRESET_NAMES), "sound": view.patch.to_dict(),
+            "bpm": view.bpm_box.value(), "bars": view.bars_box.value(),
+            "playing": view.player.playing, "recording": view.player.recording,
+            "note_count": len(notes),
+            "notes": [{"start_beat": n.start, "beats": n.length, "note": synth_view.note_name(n.pitch),
+                       "velocity": round(n.velocity, 2)} for n in notes[:64]],
+            "settings_ranges": {name: list(limits) for name, limits in synth.RANGES.items()},
+            "waves": list(synth.WAVES), "filter_types": list(synth.FILTERS),
+            "lfo_waves": list(synth.LFO_WAVES)}
+
+    def set_synth(self, preset=None, changes=None):
+        view = self._window.synth
+        try:
+            patch = synth.preset(preset) if preset else view.patch
+            if changes:
+                patch = patch.changed(**changes)
+        except ValueError as error:
+            raise ToolError(str(error)) from None
+        view.set_patch(patch)
+        self._window.show_page("synth")
+        return {"sound": patch.to_dict()}
+
+    def make_synth_pattern(self, style, key="C", scale="minor", bars=4, bpm=None):
+        view = self._window.synth
+        if not 1 <= bars <= 64:
+            raise ToolError("bars must be from 1 to 64.")
+        if bpm is not None:
+            if not 40 <= bpm <= 240:
+                raise ToolError("bpm must be from 40 to 240.")
+            view.bpm_box.setValue(bpm)
+        try:
+            view.make_pattern(style, key, scale, bars)
+        except ValueError as error:
+            raise ToolError(str(error)) from None
+        self._window.show_page("synth")
+        return {"note_count": len(view.notes), "bars": bars, "bpm": view.bpm_box.value(),
+                "note": "This replaced the part. The user can undo it with Undo in the Synth view."}
+
+    def synth_playback(self, action):
+        view = self._window.synth
+        self._window.show_page("synth")
+        if action == "play":
+            if not view.notes:
+                raise ToolError("The part has no notes yet.")
+            if not view.player.playing:
+                view.toggle_play()
+        elif action == "stop":
+            view.stop()
+        else:
+            raise ToolError("action must be play or stop.")
+        return {"playing": view.player.playing}
+
+    def send_synth_to_mixer(self, reply, track=None):
+        if track is not None:
+            self._track(track)
+        self._window.synth.send_to_mixer(
+            track, on_done=lambda: reply(self.get_mixer()),
+            on_failed=lambda message: reply({"error": message}))
+
+    def export_synth_midi(self, name="Synth part"):
+        view = self._window.synth
+        if not view.notes:
+            raise ToolError("The part has no notes yet.")
+        path = _free_path(exporting.safe_name(name) or "Synth part", ".mid")
+        view.export_midi(path)
+        return {"saved_in": str(path.parent), "file": path.name, "note_count": len(view.notes)}
 
 
 class Bridge(QObject):

@@ -30,6 +30,9 @@ class Output:
     """Something that plays. Subclasses provide `length` and `_fill`."""
 
     _active = None  # only one thing plays at a time
+    # Called with True before the sound system restarts, and False after: other streams
+    # (the synth's) must let go of the device meanwhile.
+    restarting = []
 
     def __init__(self):
         self.position = 0  # in frames
@@ -49,8 +52,12 @@ class Output:
         if self.position >= self.length:
             self.position = 0
         # Re-reading the device list lets newly connected headphones work.
+        for listener in Output.restarting:
+            listener(True)
         sd._terminate()
         sd._initialize()
+        for listener in Output.restarting:
+            listener(False)
         self._stream = sd.OutputStream(
             samplerate=SAMPLE_RATE, channels=2, dtype="float32",
             latency="high", callback=self._callback)

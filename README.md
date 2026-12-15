@@ -56,6 +56,31 @@ The mix is saved by itself as you work and is there again next time. Mixes are s
 files; their sounds are in `projects/clips`, about 75 MB for each full-length part. Deleting
 that folder breaks saved mixes.
 
+## The synth
+
+The **Synth** tab is a synthesizer for making your own parts.
+
+![The Synth tab](docs/screenshot-synth.png)
+
+- **Play it** with the computer keyboard: A S D F G H J K are the white keys and W E T Y U the
+  black ones, from C. **Z** and **X** move down and up an octave. You can also click the piano at
+  the bottom, or plug in a MIDI keyboard before opening the tab.
+- **Choose a sound** from the **Sound** list (14 of them: basses, pads, leads, keys, bells…) and
+  change it with the sliders on the right: three oscillators, the filter and its envelope, the
+  volume envelope, the wobble (LFO) and the effects.
+- **Record**: press **● Record**, wait for the 4 counting clicks, and play. It goes round the
+  part (4 bars to start with) so you can add more each time. Press **Space** or **Stop** to end.
+  The tempo comes from the Mixer when the part is empty.
+- **Edit** in the piano roll: click to add a note, drag it to move, drag its right end to make it
+  longer, right-click to delete. **Quantize** lines the notes up with the grid; **Undo** takes back
+  the last change.
+- **Send to Mixer** turns the part into sound with the current synth sound, on a new Mixer track
+  (▾ picks a track). The notes stay in the Synth tab, so you can change the sound and send it again.
+- **MIDI…** saves the notes as a `.mid` file for other music software, or opens one.
+
+The assistant can choose sounds, write a bassline, chords, an arpeggio or a melody in a key, and
+send it to the Mixer. The synth's part and sound are kept in `projects/synth.json`.
+
 ## The assistant
 
 Type in the Assistant panel to get ideas, or to have it change and export things for you. It
@@ -85,13 +110,15 @@ After that no internet is needed.
 
 ## Code
 
-- `app/engine`: decoding and encoding, separation, effects, mixing, mixer projects
+- `app/engine`: decoding and encoding, separation, effects, mixing, mixer projects, the synth
+  (`synth.py` makes the sound, `synth_player.py` plays it live and records)
 - `app/ui`: the window
 - `app/assistant`: running Claude, and the tools it can use
 - `assets`: the icon, and the script that draws it
 - `tests`: `test_pipeline.py` and `test_mixer.py` check the engine, `test_parts.py` checks
   4 and 6 parts and hearing instruments, `test_window.py` and
-  `test_mixer_window.py` drive the two views, `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude)
+  `test_mixer_window.py` drive the two views, `test_synth.py` checks the synth (pitch, envelopes,
+  recording, MIDI files and its tab), `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude)
 
 If something goes wrong, look in `logs/app.log`.
 
@@ -99,3 +126,6 @@ If something goes wrong, look in `logs/app.log`.
 
 Pedalboard is GPLv3, so distributing the app to others means following the GPL or
 replacing that library.
+
+The synth is written for this app (no outside synth code). It uses numba (BSD) to run fast enough
+to play live, mido (MIT) and python-rtmidi (MIT) for MIDI files and keyboards.

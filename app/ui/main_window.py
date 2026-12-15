@@ -26,8 +26,11 @@ from app.ui.fade_panel import FadePanel
 from app.ui.mixer_view import MixerView
 from app.ui.session import MixerSession
 from app.ui.style import STEM_COLORS
+from app.ui.synth_view import SynthView
 from app.ui.track_row import TrackRow
 from app.ui.workers import Separation, Task
+
+PAGES = ("mixer", "lab", "synth")
 
 APP_NAME = "Music Sampler & Remixer"
 
@@ -84,7 +87,8 @@ class MainWindow(QMainWindow):
         group = QButtonGroup(self)
         for page, text, tip in (
                 ("mixer", "Mixer", "Build a mix from parts of any songs"),
-                ("lab", "Stem Lab", "Open a song, split it and change its parts")):
+                ("lab", "Stem Lab", "Open a song, split it and change its parts"),
+                ("synth", "Synth", "Play, record and design sounds on a synthesizer")):
             tab = QPushButton(text, objectName="tab", checkable=True)
             tab.setToolTip(tip)
             tab.clicked.connect(lambda _checked, p=page: self.show_page(p))
@@ -183,8 +187,12 @@ class MainWindow(QMainWindow):
         self.mixer_view = MixerView(self.mixer, self._toast.say)
         self.mixer_view.want_stem_lab.connect(lambda: self.show_page("lab"))
         self._pages = QStackedWidget()
+        self.synth = SynthView(self.mixer)
+        self.synth.sent.connect(self._toast.say)
+        self.synth.problem.connect(self._show_error)
         self._pages.addWidget(self.mixer_view)
         self._pages.addWidget(lab)
+        self._pages.addWidget(self.synth)
 
         self._effects = EffectsPanel()
         self._effects.changed.connect(self._on_panel_changed)
@@ -200,7 +208,8 @@ class MainWindow(QMainWindow):
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
         side_layout.setSpacing(10)
-        for panel in (self._fade_panel, self._effects, self._track_panel, self._master_panel):
+        for panel in (self._fade_panel, self._effects, self._track_panel, self._master_panel,
+                      self.synth.panel):
             side_layout.addWidget(panel)
         side_layout.addWidget(self.assistant, 1)
         scroll = QScrollArea(widgetResizable=True)
@@ -224,10 +233,10 @@ class MainWindow(QMainWindow):
 
     @property
     def page(self):
-        return "lab" if self._pages.currentIndex() else "mixer"
+        return PAGES[self._pages.currentIndex()]
 
     def show_page(self, page):
-        self._pages.setCurrentIndex(1 if page == "lab" else 0)
+        self._pages.setCurrentIndex(PAGES.index(page))
         self._tabs[page].setChecked(True)
         self._show_panel()
 
@@ -235,6 +244,7 @@ class MainWindow(QMainWindow):
         """Show the effects that belong to what is selected."""
         track = self.mixer.selected_track
         self._effects.setVisible(self.page == "lab")
+        self.synth.panel.setVisible(self.page == "synth")
         self._fade_panel.setVisible(self.page == "mixer" and self.mixer_view.fade.isChecked())
         self._track_panel.setVisible(self.page == "mixer" and track is not None)
         self._master_panel.setVisible(self.page == "mixer" and track is None)
@@ -248,7 +258,12 @@ class MainWindow(QMainWindow):
             edits.set_effects(self.mixer.project, track, effects), ("effects", track))
 
     def _on_space(self):
-        if self.page == "lab":
+        if self.page == "synth":
+            if self.synth.player.recording:
+                self.synth.stop()
+            else:
+                self.synth.toggle_play()
+        elif self.page == "lab":
             self._toggle_play()
         else:
             self.mixer_view.toggle_play()
@@ -723,6 +738,7 @@ class MainWindow(QMainWindow):
     def closeEvent(self, event):
         self.hide()  # work that is still running may take a moment to finish
         self.mixer.shutdown()
+        self.synth.shutdown()
         self.assistant.shutdown()
         self.player.stop()
         self._render_timer.stop()

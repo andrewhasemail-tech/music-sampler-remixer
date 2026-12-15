@@ -38,6 +38,12 @@ ACTIVITY = {
     "set_mixer_loop": "Setting the loop…",
     "undo_mixer": "Undoing…",
     "export_mix": "Exporting the mix…",
+    "get_synth": "Looking at the synth…",
+    "set_synth": "Changing the synth sound…",
+    "make_synth_pattern": "Writing notes…",
+    "synth_playback": "Controlling the synth…",
+    "send_synth_to_mixer": "Sending the synth part to the Mixer…",
+    "export_synth_midi": "Saving a MIDI file…",
 }
 
 NOTICES = {

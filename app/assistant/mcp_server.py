@@ -274,5 +274,54 @@ def export_mix(
     return call("export_mix", format=format, quality=quality)
 
 
+@server.tool(structured_output=False)
+def get_synth() -> str:
+    """Get the Synth view: the presets, every setting of the current sound with its range, the
+    tempo, the part's length in bars (4 beats each) and its notes."""
+    return call("get_synth")
+
+
+@server.tool(structured_output=False)
+def set_synth(preset: str | None = None, changes: dict | None = None) -> str:
+    """Change the synth's sound: start from a preset (by name) and/or change settings, such as
+    {"cutoff": 800, "resonance": 0.5, "reverb": 0.3}. Names and ranges are in get_synth. Times
+    are seconds, levels 0 to 1, cutoff in Hz, detune in cents."""
+    return call("set_synth", preset=preset, changes=changes or {})
+
+
+@server.tool(structured_output=False)
+def make_synth_pattern(
+    style: Literal["bassline", "chords", "arpeggio", "melody"],
+    key: str = "C",
+    scale: Literal["major", "minor"] = "minor",
+    bars: int = 4,
+    bpm: float | None = None,
+) -> str:
+    """Write a simple part into the Synth's piano roll over a common chord progression
+    (I-V-vi-IV in major, i-VI-III-VII in minor), replacing the notes there. key is a note name
+    such as A, F# or Bb. Pick a fitting preset with set_synth too."""
+    return call("make_synth_pattern", style=style, key=key, scale=scale, bars=bars, bpm=bpm)
+
+
+@server.tool(structured_output=False)
+def synth_playback(action: Literal["play", "stop"]) -> str:
+    """Play the Synth part on a loop, or stop it."""
+    return call("synth_playback", action=action)
+
+
+@server.tool(structured_output=False)
+def send_synth_to_mixer(track: str | None = None) -> str:
+    """Turn the Synth part into sound with the current synth sound and add it to the Mixer on a
+    new track, or on the given track id."""
+    return call("send_synth_to_mixer", track=track)
+
+
+@server.tool(structured_output=False)
+def export_synth_midi(name: str = "Synth part") -> str:
+    """Save the Synth part's notes as a MIDI file in the app's exports folder. Existing files
+    are never replaced."""
+    return call("export_synth_midi", name=name)
+
+
 if __name__ == "__main__":
     server.run()
