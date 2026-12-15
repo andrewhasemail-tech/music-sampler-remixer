@@ -81,7 +81,7 @@ def main():
           f"{took:.1f} s")
     check("progress rises steadily", steps == sorted(steps) and len(steps) > 3, f"{len(steps)} updates")
     started = time.time()
-    separation.separate(song)
+    separation.separate(song, "4")
     check("second run uses the cache", time.time() - started < 1)
 
     rest = sum(stems.values()) - loaded

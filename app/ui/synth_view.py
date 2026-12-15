@@ -12,7 +12,11 @@ from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu,
     QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget)
 
+import numpy as np
+import soundfile as sf
+
 from app.engine import project as edits
+from app.engine import transcribe
 from app.engine.io import SAMPLE_RATE
 from app.engine.synth import (
     FILTERS, LFO_WAVES, PRESET_NAMES, PRESETS, WAVES, Note, Patch, make_pattern, preset,
@@ -21,6 +25,11 @@ from app.engine.synth_player import SynthPlayer
 from app.ui.controls import toggle
 
 SYNTH_COLOR = "#e879f9"
+COPY_COLOR = "#a78bfa"
+SYNTH = "Synth"
+SONG_KIT = "Song's own drums"
+INSTRUMENTS = (SYNTH, *(f"Drums: {name}" for name in transcribe.KITS), f"Drums: {SONG_KIT}")
+MOST_BARS = 256
 SAVED = "synth.json"
 NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 BLACK = {1, 3, 6, 8, 10}
@@ -57,6 +66,7 @@ class PianoRoll(QWidget):
         self.selected = set()
         self._drag = None
         self._length = 1.0
+        self.labels = {}    # pitch -> name, for drums
         self.setMinimumHeight((HIGH - LOW + 1) * self.ROW)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
@@ -105,12 +115,16 @@ class PianoRoll(QWidget):
             black = pitch % 12 in BLACK
             painter.fillRect(QRectF(self.GUTTER, y, width, self.ROW), QColor("#1b1e24" if black else "#20232a"))
             painter.fillRect(QRectF(0, y, self.GUTTER - 2, self.ROW - 1), QColor("#2b2f38" if black else "#d5d9e0"))
+            label = self.labels.get(pitch) if self.labels else (note_name(pitch) if pitch % 12 == 0 else None)
             if pitch % 12 == 0:
                 painter.setPen(QColor("#3a3f4b"))
                 painter.drawLine(self.GUTTER, y + self.ROW, width, y + self.ROW)
+            if label:
+                if self.labels:
+                    painter.fillRect(QRectF(0, y, self.GUTTER - 2, self.ROW - 1), QColor("#fbbf77"))
                 painter.setPen(QColor("#1b1e24"))
                 painter.setFont(QFont(painter.font().family(), 7))
-                painter.drawText(QRectF(2, y, self.GUTTER - 6, self.ROW), Qt.AlignmentFlag.AlignVCenter, note_name(pitch))
+                painter.drawText(QRectF(2, y, self.GUTTER - 6, self.ROW), Qt.AlignmentFlag.AlignVCenter, label)
         step = self.grid or 0.25
         beat = 0.0
         while beat <= self.beats + 1e-6:
@@ -444,6 +458,10 @@ class SynthView(QWidget):
         self.panel.changed.connect(self._on_patch)
         self.notes = []
         self.part_name = "Synth part"
+        self.instrument = SYNTH
+        self.song_kit = {}
+        self.origin = None      # for a reproduced part: the song time (s) of beat 0
+        self.linked = {}        # for a reproduced part: its stem, and the Mixer tracks to A/B
         self.octave = 4
         self._keys_down = {}   # computer key -> pitch
         self._midi = None
@@ -458,9 +476,14 @@ class SynthView(QWidget):
         self.bpm_box.setAccessibleName("Tempo")
         self.bpm_box.setKeyboardTracking(False)
         self.bpm_box.valueChanged.connect(self._on_bpm)
-        self.bars_box = QSpinBox(minimum=1, maximum=64, value=4, suffix=" bars")
+        self.bars_box = QSpinBox(minimum=1, maximum=MOST_BARS, value=4, suffix=" bars")
         self.bars_box.setAccessibleName("Length of the part")
         self.bars_box.valueChanged.connect(self._on_bars)
+        self.instrument_box = QComboBox()
+        self.instrument_box.addItems(INSTRUMENTS)
+        self.instrument_box.setAccessibleName("Instrument")
+        self.instrument_box.setToolTip("Play the notes with the synth, or with a drum kit")
+        self.instrument_box.activated.connect(lambda _i: self.set_instrument(self.instrument_box.currentText()))
         self.grid_box = QComboBox()
         for name, _value in GRIDS:
             self.grid_box.addItem(name)
@@ -494,6 +517,13 @@ class SynthView(QWidget):
         send_to.setToolTip("Choose which Mixer track to add it to")
         send_to.clicked.connect(self._choose_track)
         self._send_to = send_to
+        self.ab_button = QPushButton("A/B")
+        self.ab_button.setToolTip("Switch the Mixer between the original part and this copy of it")
+        self.ab_button.clicked.connect(lambda: self.ab("copy" if self.linked.get("hearing") == "original" else "original"))
+        self.ab_button.setVisible(False)
+        self.reproduce_button = QPushButton("Copy a part…")
+        self.reproduce_button.setToolTip("Turn a part of the Stem Lab's song into notes and a matching sound here")
+        self.reproduce_button.clicked.connect(self._choose_part)
         midi_button = QPushButton("MIDI…")
         midi_button.setToolTip("Save the part as a MIDI file, or open one")
         menu = QMenu(midi_button)
@@ -502,12 +532,14 @@ class SynthView(QWidget):
         midi_button.setMenu(menu)
 
         top = QHBoxLayout()
-        top.addWidget(QLabel("Sound"))
+        top.addWidget(self.instrument_box)
         top.addWidget(self.preset_box, 1)
         top.addWidget(self.bpm_box)
         top.addWidget(self.bars_box)
         top.addWidget(self.grid_box)
         top.addStretch()
+        top.addWidget(self.reproduce_button)
+        top.addWidget(self.ab_button)
         top.addWidget(midi_button)
         top.addWidget(self.send_button)
         top.addWidget(send_to)
@@ -561,6 +593,51 @@ class SynthView(QWidget):
         if patch.name in PRESET_NAMES:
             self.preset_box.setCurrentText(patch.name)
         self._changed()
+
+    def set_instrument(self, name):
+        """The synth, or one of the drum kits."""
+        if name not in INSTRUMENTS:
+            raise ValueError(f"No instrument called {name}. Choose from: {', '.join(INSTRUMENTS)}")
+        kit = None
+        if name != SYNTH:
+            kit = self.kit(name)
+            if not kit:
+                raise ValueError("There's no drum kit from a song yet. Copy a song's drums first.")
+        self.instrument = name
+        self.instrument_box.setCurrentText(name)
+        self.player.set_kit(kit)
+        self.preset_box.setEnabled(name == SYNTH)
+        self.panel.setEnabled(name == SYNTH)
+        self.roll.labels = {} if name == SYNTH else {p: n for p, n in transcribe.DRUM_NAMES.items()}
+        self.roll.update()
+        self._changed()
+
+    def kit(self, name=None):
+        name = name or self.instrument
+        if name == SYNTH:
+            return None
+        if name.endswith(SONG_KIT):
+            return self.song_kit
+        return transcribe.built_in_kit(name.split(": ", 1)[1])
+
+    def set_song_kit(self, kit):
+        self.song_kit = kit
+        folder = edits.PROJECTS / "kits" / "song"
+        folder.mkdir(parents=True, exist_ok=True)
+        for old in folder.glob("*.wav"):
+            old.unlink()
+        for pitch, sound in kit.items():
+            sf.write(folder / f"{pitch}.wav", sound, SAMPLE_RATE, subtype="FLOAT")
+
+    def _load_song_kit(self):
+        folder = edits.PROJECTS / "kits" / "song"
+        kit = {}
+        for path in folder.glob("*.wav"):
+            try:
+                kit[int(path.stem)] = sf.read(path, dtype="float32", always_2d=True)[0]
+            except (ValueError, RuntimeError):
+                continue
+        return kit
 
     def _on_patch(self, patch):
         self.player.set_patch(patch)
@@ -660,8 +737,21 @@ class SynthView(QWidget):
     def make_pattern(self, style, key, scale, bars=None):
         bars = bars or self.bars_box.value()
         self.bars_box.setValue(bars)
+        self.unlink()
+        if self.instrument != SYNTH:
+            self.set_instrument(SYNTH)
         self.set_notes(make_pattern(style, key, scale, bars))
         self.show_notes()
+
+    def fit_bars(self):
+        """Make the part long enough for all its notes."""
+        end = max((n.start + n.length for n in self.notes), default=4)
+        self.bars_box.setValue(max(1, min(MOST_BARS, int(np.ceil(end / 4 - 1e-6)))))
+
+    def unlink(self):
+        """It's a part of its own now, not a copy lined up with a song."""
+        self.origin, self.linked = None, {}
+        self.ab_button.setVisible(False)
 
     # ---- transport ----
 
@@ -751,29 +841,97 @@ class SynthView(QWidget):
 
     # ---- sending and saving ----
 
-    def render(self):
-        return render_notes(self.notes, self.patch, self.bpm_box.value(), self.bars_box.value() * 4.0)
+    def renderer(self):
+        """A function that renders the part as it is now, safe to run in the background."""
+        notes, patch, bpm, beats = list(self.notes), self.patch, self.bpm_box.value(), self.bars_box.value() * 4.0
+        kit = self.kit()
+        if kit is not None:
+            return lambda: transcribe.render_drums(notes, kit, bpm, beats)
+        return lambda: render_notes(notes, patch, bpm, beats)
 
-    def send_to_mixer(self, track_id=None, on_done=None, on_failed=None):
+    def render(self):
+        return self.renderer()()
+
+    @property
+    def sound_name(self):
+        return self.patch.name if self.instrument == SYNTH else self.instrument
+
+    def send_to_mixer(self, track_id=None, on_done=None, on_failed=None, replace_copy=False):
+        """Add the part to the Mixer as sound. A copy of a song's part goes exactly under the
+        original; with `replace_copy` it takes the place of the copy sent before."""
         if not self.notes:
             (on_failed or self.problem.emit)("There are no notes to send. Play or draw some first.")
             return
-        notes, patch, bpm, beats = list(self.notes), self.patch, self.bpm_box.value(), self.bars_box.value() * 4.0
+        render, bpm = self.renderer(), self.bpm_box.value()
         project = self.mixer.project
-        start = project.beat_offset if project.bpm > 0 else 0.0
-        name = f"{patch.name} – {self.part_name}"
+        origin = self.origin
+        if origin is not None:
+            start, offset = max(0.0, origin), max(0.0, -origin)
+        else:
+            start, offset = (project.beat_offset if project.bpm > 0 else 0.0), 0.0
+        name = f"{self.sound_name} – {self.part_name}"
+        color = COPY_COLOR if origin is not None else SYNTH_COLOR
+        if replace_copy and self.linked.get("copy"):
+            copy = self.linked["copy"]
+            try:
+                track = project.track(copy)
+                for clip in track.clips:
+                    project = edits.delete_clip(project, clip.id)
+                self.mixer.edit(project)
+                track_id = copy
+            except KeyError:
+                pass
+        before = {t.id for t in self.mixer.project.tracks}
 
         def parts():
-            audio = render_notes(notes, patch, bpm, beats)
-            return [(audio, name, SYNTH_COLOR, start, 0.0, len(audio) / SAMPLE_RATE)]
+            audio = render()
+            return [(audio, name, color, start, offset, len(audio) / SAMPLE_RATE - offset)]
 
         def done():
-            self.sent.emit(f"{patch.name} part added to the Mixer")
+            made = [t.id for t in self.mixer.project.tracks if t.id not in before]
+            if origin is not None and (made or track_id):
+                self.linked["copy"] = made[0] if made else track_id
+                self.ab_button.setVisible(bool(self.linked.get("original")))
+            self.sent.emit(f"{self.sound_name} part added to the Mixer")
             if on_done:
                 on_done()
 
+        def find_beat():
+            if origin is None:
+                return bpm, 0.0
+            return bpm, origin % (60 / bpm)
+
         self.sent.emit("Sending to the Mixer…")
-        self.mixer.add_parts(parts, lambda: (bpm, 0.0), track_id, done, on_failed or self.problem.emit)
+        self.mixer.add_parts(parts, find_beat, track_id, done, on_failed or self.problem.emit)
+
+    def ab(self, which):
+        """Hear the original part, the copy, or both, by muting tracks in the Mixer."""
+        originals, copy = self.linked.get("original"), self.linked.get("copy")
+        originals = [originals] if isinstance(originals, str) else list(originals or [])
+        project = self.mixer.project
+        ids = {t.id for t in project.tracks}
+        originals = [track for track in originals if track in ids]
+        if not originals or copy not in ids:
+            raise ValueError("The original and the copy aren't both in the Mixer any more.")
+        for original in originals:
+            project = edits.change_track(project, original, muted=which == "copy")
+        project = edits.change_track(project, copy, muted=which == "original")
+        self.mixer.edit(project)
+        self.linked["hearing"] = which
+        self.ab_button.setText({"original": "A/B: original", "copy": "A/B: copy", "both": "A/B: both"}[which])
+        self._changed()
+        return which
+
+    def _choose_part(self):
+        menu = QMenu(self)
+        window = self.window()
+        stems = list(getattr(window, "stems", {}) or {})
+        if not stems:
+            menu.addAction("Open and split a song in the Stem Lab first").setEnabled(False)
+        for name in stems:
+            title = window.stem_title(name) if hasattr(window, "stem_title") else name
+            menu.addAction(title, lambda n=name: window.reproduce(n))
+        menu.exec(self.reproduce_button.mapToGlobal(self.reproduce_button.rect().bottomLeft()))
 
     def _choose_track(self):
         menu = QMenu(self)
@@ -808,8 +966,9 @@ class SynthView(QWidget):
             self.problem.emit(f"That MIDI file couldn't be read: {error}")
             return
         self.bpm_box.setValue(bpm)
-        self.bars_box.setValue(max(1, min(64, int(-(-max((n.start + n.length for n in notes), default=4) // 4)))))
+        self.unlink()
         self.set_notes(notes)
+        self.fit_bars()
         self.show_notes()
         self.sent.emit(f"Opened {Path(path).name}: {len(notes)} notes")
 
@@ -821,7 +980,8 @@ class SynthView(QWidget):
 
     def save(self):
         data = {"patch": self.patch.to_dict(), "bpm": self.bpm_box.value(),
-                "bars": self.bars_box.value(),
+                "bars": self.bars_box.value(), "instrument": self.instrument,
+                "origin": self.origin, "linked": self.linked, "name": self.part_name,
                 "notes": [[n.start, n.length, n.pitch, n.velocity] for n in self.notes]}
         path = self._file()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -836,10 +996,19 @@ class SynthView(QWidget):
             notes = [Note(float(s), float(l), int(p), float(v)) for s, l, p, v in data["notes"]]
             self.bpm_box.setValue(float(data["bpm"]))
             self.bars_box.setValue(int(data["bars"]))
+            instrument = data.get("instrument", SYNTH)
+            self.origin, self.linked = data.get("origin"), data.get("linked") or {}
+            self.part_name = data.get("name", self.part_name)
         except Exception:  # nothing saved yet, or it couldn't be read: start fresh
-            patch, notes = PRESETS[0], []
+            patch, notes, instrument = PRESETS[0], [], SYNTH
+        self.song_kit = self._load_song_kit()
         self._on_bars(self.bars_box.value())
         self.set_patch(patch)
+        try:
+            self.set_instrument(instrument)
+        except ValueError:
+            self.set_instrument(SYNTH)
+        self.ab_button.setVisible(bool(self.linked.get("original") and self.linked.get("copy")))
         self.set_notes(notes, remember=False)
         self.show_notes()
         self._save_timer.stop()

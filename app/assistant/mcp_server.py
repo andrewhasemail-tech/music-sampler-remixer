@@ -282,11 +282,13 @@ def get_synth() -> str:
 
 
 @server.tool(structured_output=False)
-def set_synth(preset: str | None = None, changes: dict | None = None) -> str:
+def set_synth(preset: str | None = None, changes: dict | None = None,
+              instrument: str | None = None) -> str:
     """Change the synth's sound: start from a preset (by name) and/or change settings, such as
     {"cutoff": 800, "resonance": 0.5, "reverb": 0.3}. Names and ranges are in get_synth. Times
-    are seconds, levels 0 to 1, cutoff in Hz, detune in cents."""
-    return call("set_synth", preset=preset, changes=changes or {})
+    are seconds, levels 0 to 1, cutoff in Hz, detune in cents. instrument switches between
+    "Synth" and the drum kits listed in get_synth (a drum part needs a drum kit)."""
+    return call("set_synth", preset=preset, changes=changes or {}, instrument=instrument)
 
 
 @server.tool(structured_output=False)
@@ -310,10 +312,11 @@ def synth_playback(action: Literal["play", "stop"]) -> str:
 
 
 @server.tool(structured_output=False)
-def send_synth_to_mixer(track: str | None = None) -> str:
+def send_synth_to_mixer(track: str | None = None, replace_copy: bool = False) -> str:
     """Turn the Synth part into sound with the current synth sound and add it to the Mixer on a
-    new track, or on the given track id."""
-    return call("send_synth_to_mixer", track=track)
+    new track, or on the given track id. For a copy made by reproduce_part, replace_copy=true
+    updates the copy's own track in place, still lined up with the original."""
+    return call("send_synth_to_mixer", track=track, replace_copy=replace_copy)
 
 
 @server.tool(structured_output=False)
@@ -321,6 +324,173 @@ def export_synth_midi(name: str = "Synth part") -> str:
     """Save the Synth part's notes as a MIDI file in the app's exports folder. Existing files
     are never replaced."""
     return call("export_synth_midi", name=name)
+
+
+Source = Literal["song", "stem", "track", "mix", "synth"]
+SOURCE_HELP = """
+    source: "song" (the Stem Lab's song), "stem" (one of its parts: give name, such as bass),
+    "track" (a Mixer track: give its id as name), "mix" (the whole Mixer mix as exported) or
+    "synth" (the Synth part). start_seconds and end_seconds analyse only that stretch.
+    The first time takes from a few seconds to a minute; results are remembered."""
+
+
+def with_sources(function):
+    function.__doc__ = function.__doc__.rstrip() + "\n" + SOURCE_HELP
+    return function
+
+
+def _listen(tool, source, name, start_seconds, end_seconds):
+    return call(tool, source=source, name=name, start_seconds=start_seconds, end_seconds=end_seconds)
+
+
+@server.tool(structured_output=False)
+@with_sources
+def analyze(source: Source = "song", name: str | None = None, start_seconds: float | None = None,
+            end_seconds: float | None = None) -> str:
+    """Everything at once: tempo, key and chords, loudness, tone, stereo and sections. The user
+    sees it in the Analyze panel too."""
+    return _listen("analyze", source, name, start_seconds, end_seconds)
+
+
+@server.tool(structured_output=False)
+@with_sources
+def analyze_tempo(source: Source = "song", name: str | None = None, start_seconds: float | None = None,
+                  end_seconds: float | None = None) -> str:
+    """BPM, how sure, whether it's steady, time signature, and beat and bar times (first 16)."""
+    return _listen("analyze_tempo", source, name, start_seconds, end_seconds)
+
+
+@server.tool(structured_output=False)
+@with_sources
+def analyze_key(source: Source = "song", name: str | None = None, start_seconds: float | None = None,
+                end_seconds: float | None = None) -> str:
+    """Key and how sure, close alternatives, the chords over time, the most used chords and the
+    repeating progression. For a song, drums are left out so the harmony is heard clearly."""
+    return _listen("analyze_key", source, name, start_seconds, end_seconds)
+
+
+@server.tool(structured_output=False)
+@with_sources
+def analyze_loudness(source: Source = "song", name: str | None = None, start_seconds: float | None = None,
+                     end_seconds: float | None = None) -> str:
+    """Integrated loudness (LUFS), loudest 3 seconds, loudness range, true peak, RMS, crest factor
+    and clipping, with notes about streaming levels."""
+    return _listen("analyze_loudness", source, name, start_seconds, end_seconds)
+
+
+@server.tool(structured_output=False)
+@with_sources
+def analyze_spectrum(source: Source = "song", name: str | None = None, start_seconds: float | None = None,
+                     end_seconds: float | None = None) -> str:
+    """Tone: how much is in sub, bass, low-mid, mid, high-mid, presence and air, brightness and
+    tilt. For a song or the mix, also compared with a typical finished mix, with notes such as
+    muddy, harsh, thin or dull."""
+    return _listen("analyze_spectrum", source, name, start_seconds, end_seconds)
+
+
+@server.tool(structured_output=False)
+@with_sources
+def analyze_sections(source: Source = "song", name: str | None = None, start_seconds: float | None = None,
+                     end_seconds: float | None = None) -> str:
+    """The song's sections with times, bars, which ones repeat (same letter) and a guess at
+    intro, verse, chorus, bridge or outro, with how loud each is."""
+    return _listen("analyze_sections", source, name, start_seconds, end_seconds)
+
+
+@server.tool(structured_output=False)
+@with_sources
+def analyze_stereo(source: Source = "song", name: str | None = None, start_seconds: float | None = None,
+                   end_seconds: float | None = None) -> str:
+    """Stereo width, left-right correlation, what's lost in mono, whether the bass is wide, and
+    left-right balance."""
+    return _listen("analyze_stereo", source, name, start_seconds, end_seconds)
+
+
+@server.tool(structured_output=False)
+@with_sources
+def detect_instruments(source: Source = "song", name: str | None = None, start_seconds: float | None = None,
+                       end_seconds: float | None = None) -> str:
+    """Which instruments play, each 0 to 1."""
+    return _listen("detect_instruments", source, name, start_seconds, end_seconds)
+
+
+@server.tool(structured_output=False)
+@with_sources
+def analyze_melody(source: Source = "stem", name: str | None = "vocals", start_seconds: float | None = None,
+                   end_seconds: float | None = None) -> str:
+    """The notes of a melody or bassline (one note at a time): range, most used notes and the
+    notes with times. Without a time range it listens to the first 90 seconds."""
+    return _listen("analyze_melody", source, name, start_seconds, end_seconds)
+
+
+@server.tool(structured_output=False)
+def compare_parts(first_source: Source, first_name: str | None, second_source: Source,
+                  second_name: str | None, start_seconds: float | None = None,
+                  end_seconds: float | None = None) -> str:
+    """Where two parts or tracks fight over the same frequencies at the same time (for example
+    kick and bass), with which one to cut where."""
+    return call("compare_parts", first_source=first_source, first_name=first_name,
+                second_source=second_source, second_name=second_name,
+                start_seconds=start_seconds, end_seconds=end_seconds)
+
+
+@server.tool(structured_output=False)
+def reproduce_part(stem: Stem) -> str:
+    """Copy a part of the Stem Lab's song: its notes (or drum hits) go into the Synth tab on the
+    song's beat grid, with a matching synth sound (or a drum kit cut from the song's drums), and
+    the copy goes on a Mixer track lined up under the original, which is muted so the copy is
+    heard. Says how closely the notes match. Takes one to three minutes. Then use ab_compare,
+    the tweak tools, and send_synth_to_mixer with replace_copy to update the copy."""
+    return call("reproduce_part", stem=stem)
+
+
+@server.tool(structured_output=False)
+def ab_compare(which: Literal["original", "copy", "both"]) -> str:
+    """For a copied part: hear the original, the copy, or both, by muting their Mixer tracks."""
+    return call("ab_compare", which=which)
+
+
+@server.tool(structured_output=False)
+def transpose_part(semitones: int, stay_in_key: bool = False, key: str | None = None,
+                   scale: Literal["major", "minor"] = "major") -> str:
+    """Move the Synth part's notes up or down. With stay_in_key, semitones counts steps of the
+    given key's scale instead, so every note stays in key."""
+    return call("transpose_part", semitones=semitones, stay_in_key=stay_in_key, key=key, scale=scale)
+
+
+@server.tool(structured_output=False)
+def change_part_key(from_key: str, to_key: str, from_scale: Literal["major", "minor"] = "major",
+                    to_scale: Literal["major", "minor"] = "major") -> str:
+    """Play the Synth part in another key or mode (for example A minor to C major): each note
+    keeps its place in the scale."""
+    return call("change_part_key", from_key=from_key, to_key=to_key, from_scale=from_scale, to_scale=to_scale)
+
+
+@server.tool(structured_output=False)
+def change_rhythm(action: Literal["half_time", "double_time", "shift", "humanize", "simplify", "straighten"],
+                  amount: float | None = None) -> str:
+    """Change the Synth part's rhythm. shift moves it by `amount` beats; humanize adds a little
+    timing and loudness wobble (amount 0 to 1); simplify keeps only notes on every `amount`
+    beats (default 1); straighten lines notes up on a grid of `amount` beats (default 0.25)."""
+    return call("change_rhythm", action=action, amount=amount)
+
+
+@server.tool(structured_output=False)
+def reharmonize_part(chords: list[str], beats_per_chord: float = 4.0) -> str:
+    """Fit the Synth part to new chords, repeating them, such as ["Am", "F", "C", "G"]. Each note
+    moves to the nearest note of the chord playing then; bass notes go to the root."""
+    return call("reharmonize_part", chords=chords, beats_per_chord=beats_per_chord)
+
+
+@server.tool(structured_output=False)
+def edit_synth_notes(add: list[dict] | None = None, remove_from_beat: float | None = None,
+                     remove_to_beat: float | None = None, replace_all: bool = False) -> str:
+    """Add notes to the Synth part, each {"start_beat": 0, "beats": 1, "note": "C3", "velocity":
+    0.8}, and/or remove the notes starting between two beats. replace_all starts from empty.
+    Beat 0 is the start of the part; 4 beats per bar. Drum kits use General MIDI notes:
+    36 kick, 38 snare, 42 hi-hat, 45 tom, 49 crash, 51 ride."""
+    return call("edit_synth_notes", add=add, remove_from_beat=remove_from_beat,
+                remove_to_beat=remove_to_beat, replace_all=replace_all)
 
 
 if __name__ == "__main__":

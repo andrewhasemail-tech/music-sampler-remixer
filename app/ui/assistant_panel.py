@@ -44,6 +44,23 @@ ACTIVITY = {
     "synth_playback": "Controlling the synth…",
     "send_synth_to_mixer": "Sending the synth part to the Mixer…",
     "export_synth_midi": "Saving a MIDI file…",
+    "analyze": "Analysing…",
+    "analyze_tempo": "Finding the tempo…",
+    "analyze_key": "Finding the key and chords…",
+    "analyze_loudness": "Measuring loudness…",
+    "analyze_spectrum": "Looking at the tone…",
+    "analyze_sections": "Finding the sections…",
+    "analyze_stereo": "Looking at the stereo…",
+    "analyze_melody": "Listening for the melody…",
+    "detect_instruments": "Listening for instruments…",
+    "compare_parts": "Comparing parts…",
+    "reproduce_part": "Copying the part (a minute or two)…",
+    "ab_compare": "Switching A/B…",
+    "transpose_part": "Transposing…",
+    "change_part_key": "Changing the key…",
+    "change_rhythm": "Changing the rhythm…",
+    "reharmonize_part": "Fitting new chords…",
+    "edit_synth_notes": "Changing notes…",
 }
 
 NOTICES = {

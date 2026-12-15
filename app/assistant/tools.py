@@ -14,6 +14,7 @@ from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QHostAddress, QTcpServer
 
 from app.engine import exporting, io, project as edits, separation, synth
+from app.assistant.analysis_tools import CHANGING, LISTENING, AnalysisTools
 from app.ui import synth_view
 from app.engine.effects import StemSettings
 from app.engine.mixer import channel_gains
@@ -33,8 +34,8 @@ INSTANT = ("get_state", "set_volume", "set_mute", "set_solo", "set_effect", "res
            "set_export_selection", "playback", "separate", "split_drums", "get_mixer", "set_track",
            "set_track_effects", "delete_track", "edit_clip", "set_master", "mixer_playback", "set_mixer_loop", "set_fade",
            "undo_mixer", "get_synth", "set_synth", "make_synth_pattern", "synth_playback",
-           "export_synth_midi")
-SLOW = ("export", "send_to_mixer", "export_mix", "send_synth_to_mixer")  # these answer later
+           "export_synth_midi", *CHANGING)
+SLOW = ("export", "send_to_mixer", "export_mix", "send_synth_to_mixer", *LISTENING)  # these answer later
 
 
 class ToolError(Exception):
@@ -99,7 +100,7 @@ def _play(player, action, seconds):
             "position_seconds": round(player.position / io.SAMPLE_RATE, 1)}
 
 
-class Tools:
+class Tools(AnalysisTools):
     def __init__(self, window):
         self._window = window
 
@@ -426,6 +427,9 @@ class Tools:
         notes = view.notes
         return {
             "presets": list(synth.PRESET_NAMES), "sound": view.patch.to_dict(),
+            "instrument": view.instrument, "instruments": list(synth_view.INSTRUMENTS),
+            "copy_of_part": view.linked.get("stem"),
+            "mixer_tracks_for_ab": {k: view.linked.get(k) for k in ("original", "copy")} if view.linked else None,
             "bpm": view.bpm_box.value(), "bars": view.bars_box.value(),
             "playing": view.player.playing, "recording": view.player.recording,
             "note_count": len(notes),
@@ -435,8 +439,18 @@ class Tools:
             "waves": list(synth.WAVES), "filter_types": list(synth.FILTERS),
             "lfo_waves": list(synth.LFO_WAVES)}
 
-    def set_synth(self, preset=None, changes=None):
+    def set_synth(self, preset=None, changes=None, instrument=None):
         view = self._window.synth
+        if instrument is not None:
+            try:
+                view.set_instrument(instrument)
+            except ValueError as error:
+                raise ToolError(str(error)) from None
+            if instrument != synth_view.SYNTH and not preset and not changes:
+                self._window.show_page("synth")
+                return {"instrument": instrument}
+        elif preset or changes:
+            view.set_instrument(synth_view.SYNTH)
         try:
             patch = synth.preset(preset) if preset else view.patch
             if changes:
@@ -477,11 +491,13 @@ class Tools:
             raise ToolError("action must be play or stop.")
         return {"playing": view.player.playing}
 
-    def send_synth_to_mixer(self, reply, track=None):
+    def send_synth_to_mixer(self, reply, track=None, replace_copy=False):
         if track is not None:
             self._track(track)
+        if replace_copy and not self._window.synth.linked.get("copy"):
+            raise ToolError("The Synth part isn't a copy that's already in the Mixer.")
         self._window.synth.send_to_mixer(
-            track, on_done=lambda: reply(self.get_mixer()),
+            track, replace_copy=replace_copy, on_done=lambda: reply(self.get_mixer()),
             on_failed=lambda message: reply({"error": message}))
 
     def export_synth_midi(self, name="Synth part"):

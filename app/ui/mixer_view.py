@@ -121,6 +121,7 @@ class TrackHeader(QFrame):
 class MixerView(QWidget):
     want_stem_lab = Signal()
     fade_toggled = Signal()
+    analyze_requested = Signal()
 
     def __init__(self, session, say):
         super().__init__()
@@ -193,6 +194,8 @@ class MixerView(QWidget):
         tools.addWidget(QLabel("BPM", objectName="hint"))
         tools.addWidget(self._bpm)
         tools.addWidget(self._detect)
+        tools.addWidget(button("Analyze", "Find the tempo, key, chords, sections, loudness and tone of the mix",
+                               self.analyze_requested.emit))
         tools.addSpacing(8)
         tools.addWidget(button("−", "Zoom out (Ctrl+mouse wheel)", lambda: self._zoom(1 / 1.5)))
         tools.addWidget(button("+", "Zoom in (Ctrl+mouse wheel)", lambda: self._zoom(1.5)))

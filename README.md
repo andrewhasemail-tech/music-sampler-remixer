@@ -56,6 +56,18 @@ The mix is saved by itself as you work and is there again next time. Mixes are s
 files; their sounds are in `projects/clips`, about 75 MB for each full-length part. Deleting
 that folder breaks saved mixes.
 
+## Analyze
+
+**Analyze** (in the Stem Lab and the Mixer) listens to the song or the mix and shows, on the right:
+the tempo and time signature, the key, the chords as a strip, the loudness (LUFS, the measure
+streaming services use, with -14 marked), the tone in 7 bands with the usual level for a mix
+marked, the stereo width, and the sections (verse- and chorus-like parts). Results are kept, so
+asking again is instant. The assistant can do the same for one part, one Mixer track or a stretch
+of time, compare two parts for frequencies that clash, and write down a melody.
+
+How accurate it is, measured on made-up music with known answers and on real songs:
+[docs/analysis-accuracy.md](docs/analysis-accuracy.md).
+
 ## The synth
 
 The **Synth** tab is a synthesizer for making your own parts.
@@ -77,15 +89,28 @@ The **Synth** tab is a synthesizer for making your own parts.
 - **Send to Mixer** turns the part into sound with the current synth sound, on a new Mixer track
   (▾ picks a track). The notes stay in the Synth tab, so you can change the sound and send it again.
 - **MIDI…** saves the notes as a `.mid` file for other music software, or opens one.
+- **Instrument**: the synth, or a drum kit (808, Acoustic-ish, Electro, or the song's own drums
+  cut from a split song).
+- **Copy a part…** listens to one part of the split song (bass, vocals, guitar, drums…), writes
+  its notes on the song's beat, picks a sound close to it, and puts the copy on a Mixer track
+  lined up under the original. **A/B** switches between hearing the original and the copy. The
+  copy is a starting point: the notes are often close, the sound only roughly so (see
+  [docs/analysis-accuracy.md](docs/analysis-accuracy.md)).
 
 The assistant can choose sounds, write a bassline, chords, an arpeggio or a melody in a key, and
-send it to the Mixer. The synth's part and sound are kept in `projects/synth.json`.
+send it to the Mixer. It can also copy a part of the song and change the copy: move it up or down
+in the key, change key, make it half-time or double-time, simplify or loosen it, fit it to new
+chords, or change single notes. The synth's part and sound are kept in `projects/synth.json`.
 
 ## The assistant
 
 Type in the Assistant panel to get ideas, or to have it change and export things for you. It
 needs the internet and [Claude Code](https://code.claude.com), signed in with a Claude account.
 Your messages, the names of songs and tracks, and the control settings are sent to Claude. The audio is not.
+
+Things to ask it: "analyze my song, is the mix muddy?", "what key and chords is this in?",
+"compare the kick and the bass", "copy the bassline and play it with a different sound",
+"move the copy up two steps in the key", "make the drums half-time".
 
 The assistant can only use the app's own controls (see `app/assistant/mcp_server.py`). It has no
 access to your files or to commands, and its exports never replace existing files.
@@ -97,6 +122,7 @@ Needs Python 3.11 and FFmpeg.
     py -3.11 -m venv .venv
     .venv\Scripts\pip install torch==2.15.0 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cpu
     .venv\Scripts\pip install -r requirements.txt
+    .venv\Scripts\pip install basic-pitch==0.4.0 --no-deps
 
 The first split downloads the Demucs models (84 MB for 4 parts, 55 MB for 6). Hearing which
 instruments play needs PANNs CNN14 (Kong et al., 330 MB, CC BY 4.0) in `models`:
@@ -118,7 +144,9 @@ After that no internet is needed.
 - `tests`: `test_pipeline.py` and `test_mixer.py` check the engine, `test_parts.py` checks
   4 and 6 parts and hearing instruments, `test_window.py` and
   `test_mixer_window.py` drive the two views, `test_synth.py` checks the synth (pitch, envelopes,
-  recording, MIDI files and its tab), `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude)
+  recording, MIDI files and its tab), `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude),
+  `test_analysis.py` checks analysis, copying parts and changing them.
+  `measure_accuracy.py <songs>` measures accuracy (for songs, split them first).
 
 If something goes wrong, look in `logs/app.log`.
 
@@ -129,3 +157,6 @@ replacing that library.
 
 The synth is written for this app (no outside synth code). It uses numba (BSD) to run fast enough
 to play live, mido (MIT) and python-rtmidi (MIT) for MIDI files and keyboards.
+
+Copying parts uses Spotify's basic-pitch (Apache-2.0) and its ONNX model to hear notes, pretty-midi
+(MIT), mir_eval (MIT) to score copies, and librosa's pYIN (ISC) for single-note parts.

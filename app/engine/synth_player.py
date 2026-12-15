@@ -12,6 +12,7 @@ import numpy as np
 import sounddevice as sd
 
 from app.engine import mixer
+from app.engine.io import SAMPLE_RATE
 from app.engine.synth import Note, Patch, Synth, note_events
 
 CLICK_SECONDS = 0.03
@@ -43,6 +44,46 @@ def _open_stream(callback):
     raise RuntimeError(f"No sound output could be opened: {error}")
 
 
+class DrumSampler:
+    """Plays one-shot sounds, one per note: a drum kit."""
+
+    def __init__(self, sounds, rate):
+        from math import gcd
+        from scipy.signal import resample_poly
+        self.sounds_at_44k = sounds
+        if rate == SAMPLE_RATE:
+            self.sounds = {pitch: np.asarray(s, dtype=np.float32) for pitch, s in sounds.items()}
+        else:
+            common = gcd(rate, SAMPLE_RATE)
+            self.sounds = {pitch: resample_poly(s, rate // common, SAMPLE_RATE // common, axis=0).astype(np.float32)
+                           for pitch, s in sounds.items()}
+        self.hits = []          # [sound, frames played, gain]
+
+    def note_on(self, pitch, velocity=0.8):
+        sound = self.sounds.get(pitch)
+        if sound is not None:
+            self.hits = self.hits[-31:] + [[sound, 0, float(velocity) ** 1.5]]
+
+    def note_off(self, pitch):
+        pass  # a drum hit rings out by itself
+
+    def all_off(self):
+        self.hits = []
+
+    def render(self, frames):
+        out = np.zeros((frames, 2), dtype=np.float32)
+        kept = []
+        for hit in self.hits:
+            sound, done, gain = hit
+            piece = sound[done:done + frames]
+            out[:len(piece)] += piece * gain
+            hit[1] += len(piece)
+            if hit[1] < len(sound):
+                kept.append(hit)
+        self.hits = kept
+        return out
+
+
 class SynthPlayer:
     """The synth's live side. All public methods are safe to call from the window."""
 
@@ -67,6 +108,7 @@ class SynthPlayer:
         self.recorded = []               # notes recorded in this take
         self._clicks = (_click(self.rate, 1600, 0.35), _click(self.rate, 1000, 0.25))
         self._click = None               # (buffer, how far it has played)
+        self.kit = None                  # a DrumSampler plays the notes instead of the synth
         mixer.Output.restarting.append(self._restart)
 
     # ---- the stream ----
@@ -80,6 +122,8 @@ class SynthPlayer:
             if rate != self.rate:
                 self.rate = rate
                 self.synth = Synth(self.synth.patch, self.bpm, rate=rate)
+                if self.kit is not None:
+                    self.kit = DrumSampler(self.kit.sounds_at_44k, rate)
                 self._clicks = (_click(rate, 1600, 0.35), _click(rate, 1000, 0.25))
                 self._schedule()
             self._stream = stream
@@ -109,6 +153,17 @@ class SynthPlayer:
     def set_patch(self, patch):
         self.synth.set_patch(patch, self.bpm)
 
+    def set_kit(self, kit):
+        """Play the notes with drum sounds ({midi note: stereo audio at 44.1 kHz}), or with
+        the synth again when `kit` is None."""
+        with self._lock:
+            self._source.all_off()
+            self.kit = DrumSampler(kit, self.rate) if kit else None
+
+    @property
+    def _source(self):
+        return self.kit if self.kit is not None else self.synth
+
     @property
     def patch(self):
         return self.synth.patch
@@ -134,13 +189,13 @@ class SynthPlayer:
     def note_on(self, pitch, velocity=0.8):
         self.open()
         with self._lock:
-            self.synth.note_on(pitch, velocity)
+            self._source.note_on(pitch, velocity)
             if self.recording and self.position >= 0:
                 self._held[pitch] = (self.beat % self.beats, velocity)
 
     def note_off(self, pitch):
         with self._lock:
-            self.synth.note_off(pitch)
+            self._source.note_off(pitch)
             if pitch in self._held:
                 self._finish(pitch, self.beat % self.beats)
 
@@ -168,7 +223,7 @@ class SynthPlayer:
     def play(self, from_beat=0.0):
         self.open()
         with self._lock:
-            self.synth.all_off()
+            self._source.all_off()
             self.position = round(from_beat * self.frames_per_beat)
             self._schedule()
             self.playing = True
@@ -191,7 +246,7 @@ class SynthPlayer:
             taken, self.recorded = self.recorded, []
             self.playing = self.recording = False
             self.position = 0
-            self.synth.all_off()
+            self._source.all_off()
             self._click = None
             return taken
 
@@ -206,7 +261,7 @@ class SynthPlayer:
 
     def _render(self, frames):
         if not self.playing:
-            return self.synth.render(frames)
+            return self._source.render(frames)
         sound = np.zeros((frames, 2), dtype=np.float32)
         done = 0
         per_beat = self.frames_per_beat
@@ -223,7 +278,7 @@ class SynthPlayer:
                 step = min(step, -self.position)
             next_beat = round((math.floor(self.position / per_beat + 1e-9) + 1) * per_beat)
             step = max(1, min(step, next_beat - self.position))
-            part = self.synth.render(step)
+            part = self._source.render(step)
             self._add_click(part)
             sound[done:done + step] = part
             done += step
@@ -241,7 +296,7 @@ class SynthPlayer:
                     self._held[pitch] = (0.0, velocity)
             for _frame, is_on, pitch, _velocity in self._events:
                 if is_on and not (self.recording and pitch in self._held):
-                    self.synth.note_off(pitch)
+                    self._source.note_off(pitch)
             self.position, self._next_event = 0, 0
         per_beat = self.frames_per_beat
         beat = round(self.position / per_beat)
@@ -252,9 +307,9 @@ class SynthPlayer:
                    and self._events[self._next_event][0] <= self.position):
                 _frame, is_on, pitch, velocity = self._events[self._next_event]
                 if is_on:
-                    self.synth.note_on(pitch, velocity)
+                    self._source.note_on(pitch, velocity)
                 else:
-                    self.synth.note_off(pitch)
+                    self._source.note_off(pitch)
                 self._next_event += 1
 
     def _add_click(self, part):

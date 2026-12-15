@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QProgressBar, QPushButton, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
-from app.engine import exporting, io, project as edits, separation
+from app.engine import analysis, exporting, io, project as edits, separation
 from app.engine.beats import detect_beat
 from app.engine.effects import StemSettings, render
 from app.engine.mixer import Channel, Player
@@ -26,6 +26,8 @@ from app.ui.fade_panel import FadePanel
 from app.ui.mixer_view import MixerView
 from app.ui.session import MixerSession
 from app.ui.style import STEM_COLORS
+from app.ui import reproduce, sources
+from app.ui.analysis_panel import AnalysisPanel
 from app.ui.synth_view import SynthView
 from app.ui.track_row import TrackRow
 from app.ui.workers import Separation, Task
@@ -122,6 +124,10 @@ class MainWindow(QMainWindow):
         header.addWidget(self._open_button)
         header.addWidget(self._mode)
         header.addWidget(self._separate_button)
+        self._analyze_button = QPushButton("Analyze")
+        self._analyze_button.setToolTip("Find the tempo, key, chords, sections, loudness and tone of this song")
+        self._analyze_button.clicked.connect(lambda: self.analyze("song"))
+        header.addWidget(self._analyze_button)
         header.addWidget(self._export_button)
         heard = QHBoxLayout()
         heard.addWidget(self._heard)
@@ -203,13 +209,17 @@ class MainWindow(QMainWindow):
             replace(self.mixer.project, master=master), "master effects"))
         self._fade_panel = FadePanel(self.mixer)
         self.mixer_view.fade_toggled.connect(self._show_panel)
+        self.analysis_panel = AnalysisPanel()
+        self.analysis_panel.closed.connect(lambda: self._set_analysis(None))
+        self._analysis_page = None   # the page whose analysis is showing
+        self.mixer_view.analyze_requested.connect(lambda: self.analyze("mix"))
         self.assistant = AssistantPanel(self)
         side = QWidget(objectName="plain")
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
         side_layout.setSpacing(10)
-        for panel in (self._fade_panel, self._effects, self._track_panel, self._master_panel,
-                      self.synth.panel):
+        for panel in (self.analysis_panel, self._fade_panel, self._effects, self._track_panel,
+                      self._master_panel, self.synth.panel):
             side_layout.addWidget(panel)
         side_layout.addWidget(self.assistant, 1)
         scroll = QScrollArea(widgetResizable=True)
@@ -245,6 +255,7 @@ class MainWindow(QMainWindow):
         track = self.mixer.selected_track
         self._effects.setVisible(self.page == "lab")
         self.synth.panel.setVisible(self.page == "synth")
+        self.analysis_panel.setVisible(self._analysis_page is not None and self._analysis_page == self.page)
         self._fade_panel.setVisible(self.page == "mixer" and self.mixer_view.fade.isChecked())
         self._track_panel.setVisible(self.page == "mixer" and track is not None)
         self._master_panel.setVisible(self.page == "mixer" and track is None)
@@ -634,6 +645,47 @@ class MainWindow(QMainWindow):
             row.set_playhead(seconds)
 
     # ---- sending to the mixer ----
+
+    # ---- analysing and copying parts ----
+
+    def _set_analysis(self, page):
+        self._analysis_page = page
+        self._show_panel()
+
+    def analyze(self, kind, name=None, on_done=None, on_failed=None, start=None, end=None):
+        """Analyse a source (see app.ui.sources) and show it in the Analyze panel."""
+        try:
+            identity, work = sources.find(self, kind, name)
+        except sources.SourceError as error:
+            (on_failed or self._show_error)(str(error))
+            return
+        what = {"song": "the song", "mix": "the mix", "synth": "the Synth part"}.get(kind, name)
+        page = "mixer" if kind in ("mix", "track") else "lab" if kind in ("song", "stem") else self.page
+        if page != "synth":
+            self.analysis_panel.busy(what)
+            self._set_analysis(page)
+
+        def job():
+            audio, harmonic = work()
+            audio, harmonic = sources.cut(audio, start, end), sources.cut(harmonic, start, end)
+            return analysis.remembered(["overview", identity, start, end],
+                                       lambda: analysis.overview(audio, harmonic))
+
+        def done(result):
+            if page != "synth":
+                self.analysis_panel.show_result(what, result, judge=kind in ("song", "mix"))
+            if on_done:
+                on_done(result)
+
+        def failed(message):
+            self.analysis_panel.failed(message)
+            (on_failed or self._show_error)(message)
+
+        self._run(job, done, failed)
+
+    def reproduce(self, stem, on_done=None, on_failed=None):
+        """Copy a part of the song into the Synth tab and the Mixer (see app.ui.reproduce)."""
+        reproduce.start(self, stem, on_done, on_failed)
 
     def send_to_mixer(self, names, track_id=None, on_done=None, on_failed=None):
         """Add stems to the mixer as they sound now, on new tracks or on an existing one."""
