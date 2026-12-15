@@ -24,6 +24,7 @@ ACTIVITY = {
     "set_export_selection": "Choosing what to export…",
     "playback": "Controlling playback…",
     "separate": "Starting separation…",
+    "split_drums": "Splitting the drums…",
     "export": "Exporting…",
     "get_mixer": "Looking at your mix…",
     "send_to_mixer": "Sending to the Mixer…",

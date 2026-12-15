@@ -16,13 +16,16 @@ Double-click **Music Sampler Remixer** on the desktop, or `run.bat` in this fold
 1. Open a song or video, or drop one on the window.
 2. Choose how many parts next to **Separate**, then click it. **Auto** listens to the song
    first (about 10 seconds), lists the instruments it heard, and adds **Guitar** and **Piano**
-   parts only if they play. **4 parts** and **6 parts** always give that many. The Other part is
+   parts only if they play. If a guitar or piano turns up in Other after a 4-part split, Auto
+   goes on to 6 parts. **4 parts** and **6 parts** always give that many. The Other part is
    named after what is probably in it, such as "Other (synth, strings)". Splitting takes about
    as long as the song, or a bit more. Each result is saved in `cache`, and switching from
    6 parts to 4 reuses it. The Piano part is the least clean: expect some other sounds in it.
-3. Click a stem to change its gain, pitch, tempo, EQ, reverb, trim or loop.
+3. **Split** on the Drums part splits it into kick, snare, toms, hi-hat, ride and crash (about
+   4 times the song's length; nearly silent ones stay in Other).
+4. Click a stem to change its gain, pitch, tempo, EQ, reverb, trim or loop.
    Use M to mute and S to solo. Opening a song always starts with every control at its default.
-4. Press **Send to Mixer** on the parts you want. They arrive as they sound now. The small arrow
+5. Press **Send to Mixer** on the parts you want. They arrive as they sound now. The small arrow
    puts a part on an existing track. **Export to files** saves parts without the Mixer.
 
 **Mixer: build the mix**
@@ -76,6 +79,8 @@ instruments play needs PANNs CNN14 (Kong et al., 330 MB, CC BY 4.0) in `models`:
     curl.exe -L -o "models\Cnn14_mAP=0.431.pth" "https://zenodo.org/records/3987831/files/Cnn14_mAP=0.431.pth?download=1"
 
 Without it, Auto uses 6 parts and drops a guitar or piano part that comes out nearly silent.
+**Split** on the drums downloads MDX23C DrumSep (438 MB) the first time.
+[docs/model-eval.md](docs/model-eval.md) compares the models that were tried.
 After that no internet is needed.
 
 ## Code

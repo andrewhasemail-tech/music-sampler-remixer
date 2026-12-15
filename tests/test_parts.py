@@ -67,6 +67,27 @@ def main():
     assert list(separation.load_stems(separation.separate(SONG, "6"))) == list(separation.STEMS_6)
     passed("switching between 4 and 6 parts reuses earlier splits instead of splitting again")
 
+    assert separation.other_has_six({"other_heard": {"guitar": 0.76, "piano": 0.0}})
+    assert not separation.other_has_six({"other_heard": {"guitar": 0.2, "piano": 0.1}})
+    assert not separation.other_has_six({})
+    passed("Auto goes on to 6 parts only when Other clearly holds guitar or piano")
+
+    folder = separation.separate(SONG, "4")
+    before = separation.load_stems(folder)
+    separation.split_drums(SONG)
+    stems = separation.load_stems(folder)
+    shown = list(stems)
+    assert "drums" not in shown and shown[0] == "kick" and "bass" in shown, shown
+    assert set(shown) - {"bass", "vocals", "other"} <= set(separation.DRUM_PARTS)
+    whole = sum(before.values())
+    assert abs(sum(stems.values()) - whole).max() < 2e-3  # nothing is lost
+    start = time.time()
+    separation.split_drums(SONG)  # done before, so instant
+    assert time.time() - start < 5
+    separation.separate(SONG, "6")
+    assert list(separation.load_stems(separation.cached(SONG))) == list(separation.STEMS_6)
+    passed(f"Split drums: {', '.join(shown[:shown.index('bass')])}, and the rest adds back up")
+
     from PySide6.QtWidgets import QApplication
     from app.ui.main_window import MainWindow
     app = QApplication.instance() or QApplication([])
@@ -74,7 +95,7 @@ def main():
     window.info = {"other": ["synth", "strings"], "heard": {"drums": 0.8, "synth": 0.3,
                                                              "piano": 0.01}}
     assert window.stem_title("other") == "Other (synth, strings)"
-    assert window.stem_title("guitar") == "Guitar"
+    assert window.stem_title("guitar") == "Guitar" and window.stem_title("hh") == "Hi-hat"
     assert window.heard_instruments() == ["drums", "synth"]
     window._show_heard()
     assert "synth" in window._heard.text() and not window._heard.isHidden()

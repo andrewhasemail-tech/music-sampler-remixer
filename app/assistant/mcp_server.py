@@ -12,8 +12,10 @@ from typing import Literal
 
 from mcp.server.mcpserver import MCPServer
 
-# Guitar and piano exist only when the song was split into 6 parts: get_state lists the stems.
-Stem = Literal["drums", "bass", "vocals", "guitar", "piano", "other"]
+# Guitar and piano exist only when the song was split into 6 parts, and kick to crash only when
+# the drums were split (hh is the hi-hat). get_state lists the stems there are.
+Stem = Literal["drums", "bass", "vocals", "guitar", "piano", "other",
+               "kick", "snare", "toms", "hh", "ride", "crash"]
 Format = Literal["MP3", "WAV", "FLAC", "OGG Vorbis", "M4A (AAC)", "Opus", "AIFF", "WMA"]
 
 server = MCPServer("remixer")
@@ -121,6 +123,15 @@ def separate(mode: Literal["auto", "4", "6"] = "auto") -> str:
     guitar and piano. "auto" listens first and adds guitar and piano only if it hears them. Can
     also re-split a song that is already split, to get 4 or 6 parts instead."""
     return call("separate", mode=mode)
+
+
+@server.tool(structured_output=False)
+def split_drums() -> str:
+    """Split the drums stem into kick, snare, toms, hh (hi-hat), ride and crash. Ones that are
+    nearly silent stay in other. Runs in the background and takes about 4 times the song's
+    length. Every Stem Lab control goes back to its default afterwards, so ask first if the user
+    has changed things."""
+    return call("split_drums")
 
 
 @server.tool(structured_output=False)

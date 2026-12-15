@@ -13,7 +13,7 @@ from dataclasses import asdict, replace
 from PySide6.QtCore import QObject
 from PySide6.QtNetwork import QHostAddress, QTcpServer
 
-from app.engine import exporting, io, project as edits
+from app.engine import exporting, io, project as edits, separation
 from app.engine.effects import StemSettings
 from app.engine.mixer import channel_gains
 from app.engine.separation import PROJECT
@@ -29,7 +29,7 @@ MASTER_RANGES = {**_ranges(MASTER_SLIDERS), "volume": (0, 1.5, 100)}
 TRACK_RANGES = {"volume": (0, 1.5, 100), "pan": (-1, 1, 100)}
 
 INSTANT = ("get_state", "set_volume", "set_mute", "set_solo", "set_effect", "reset_effects",
-           "set_export_selection", "playback", "separate", "get_mixer", "set_track",
+           "set_export_selection", "playback", "separate", "split_drums", "get_mixer", "set_track",
            "set_track_effects", "delete_track", "edit_clip", "set_master", "mixer_playback", "set_mixer_loop", "set_fade",
            "undo_mixer")
 SLOW = ("export", "send_to_mixer", "export_mix")  # these answer later
@@ -216,6 +216,18 @@ class Tools:
         window.start_separation(mode)
         minutes = 2.3 * window.player.length / io.SAMPLE_RATE / 60
         return {"started": True, "estimated_minutes": round(minutes, 1)}
+
+    def split_drums(self):
+        window = self._window
+        if "drums" not in window.stems:
+            raise ToolError("There is no drums stem to split. Split the song first. If you see "
+                            "kick, snare and so on, the drums are already split.")
+        if not window.idle:
+            raise ToolError("The app is busy. Wait for it to finish first.")
+        window.split_drums()
+        minutes = separation.DRUM_PACE * window.player.length / io.SAMPLE_RATE / 60
+        return {"started": True, "estimated_minutes": round(minutes, 1),
+                "note": "Every Stem Lab control goes back to its default when it finishes."}
 
     def export(self, reply, format="MP3", quality="High", separate_files=False):
         window = self._window

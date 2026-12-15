@@ -1,14 +1,27 @@
 """Colours and the dark theme."""
 
-STEM_COLORS = {
+class _Colors(dict):
+    """A colour for each part. Parts split from the drums share warm shades; any other new
+    part gets a light grey."""
+
+    def __missing__(self, name):
+        return "#fbbf77" if name in DRUM_PARTS else "#c8ced8"
+
+
+DRUM_PARTS = ("kick", "snare", "toms", "hh", "ride", "crash")
+
+STEM_COLORS = _Colors({
     "original": "#9aa4b2",
+    "kick": "#f59e5b",
+    "snare": "#fb923c",
+    "hh": "#fcd34d",
     "drums": "#f59e5b",
     "bass": "#a78bfa",
     "vocals": "#4fd1b5",
     "guitar": "#f472b6",
     "piano": "#facc15",
     "other": "#60a5fa",
-}
+})
 
 STYLESHEET = """
 * { font-family: "Segoe UI"; font-size: 13px; color: #e6e8ec; }

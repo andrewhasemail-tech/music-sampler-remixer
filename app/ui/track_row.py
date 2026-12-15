@@ -129,6 +129,7 @@ class TrackRow(QFrame):
     seek = Signal(float)
     section = Signal(str, object)  # stem, and (start, end) in seconds or None for all of it
     send = Signal(str, object)  # stem, and a mixer track's id or None for a new track
+    split = Signal(str)  # stem to split into smaller parts
 
     def __init__(self, name, channel, mixer_tracks, title=None):
         """`mixer_tracks()` lists the mixer's tracks, for the menu. `title` is the label shown."""
@@ -167,6 +168,14 @@ class TrackRow(QFrame):
 
         top = QHBoxLayout()
         top.addWidget(label, 1)
+        if name == "drums":
+            self._split = QPushButton("Split", objectName="mute")
+            self._split.setFixedSize(44, 26)
+            self._split.setToolTip("Split the drums into kick, snare, toms, hi-hat, ride and crash.\n"
+                                   "Takes about 4 times the song's length.")
+            self._split.setAccessibleName("Split the drums into kick, snare, hi-hat and more")
+            self._split.clicked.connect(lambda: self.split.emit(self.name))
+            top.addWidget(self._split)
         top.addWidget(self._mute)
         top.addWidget(self._solo)
         bottom = QHBoxLayout()

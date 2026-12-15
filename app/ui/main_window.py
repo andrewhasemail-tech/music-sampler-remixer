@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
+    QScrollArea,
     QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
     QProgressBar, QPushButton, QScrollArea, QSlider, QStackedWidget, QVBoxLayout, QWidget)
 
@@ -166,7 +167,15 @@ class MainWindow(QMainWindow):
         left.setSpacing(10)
         left.addLayout(header)
         left.addLayout(heard)
-        left.addLayout(self._rows_layout, 1)
+        # Parts fill the space, and scroll when there are too many to fit (such as split drums).
+        rows = QWidget(objectName="plain")
+        rows.setLayout(self._rows_layout)
+        self._rows_layout.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(widgetResizable=True, frameShape=QScrollArea.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(rows)
+        scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        left.addWidget(scroll, 1)
         left.addLayout(status)
         left.addWidget(transport)
 
@@ -354,6 +363,7 @@ class MainWindow(QMainWindow):
             row.selected.connect(self._select)
             row.section.connect(self._on_section)
             row.send.connect(lambda stem, track: self.send_to_mixer([stem], track))
+            row.split.connect(lambda _stem: self.split_drums())
             row.seek.connect(lambda seconds: self.player.seek(seconds * io.SAMPLE_RATE))
             self.rows[name] = row
             self._rows_layout.addWidget(row, 1)
@@ -380,7 +390,9 @@ class MainWindow(QMainWindow):
     def stem_title(self, name):
         """A part's name as shown, such as "Other (synth, strings)"."""
         extra = self.info.get("other") if name == "other" else None
-        return f"Other ({', '.join(extra)})" if extra else name.capitalize()
+        if extra:
+            return f"Other ({', '.join(extra)})"
+        return {"hh": "Hi-hat"}.get(name, name.capitalize())
 
     def heard_instruments(self):
         heard = self.info.get("heard") or {}
@@ -400,7 +412,7 @@ class MainWindow(QMainWindow):
             return True
         mode = separation.MODES[self._mode.currentIndex()]
         six = {"guitar", "piano"} <= set(self.stems)
-        return (mode == "4" and len(self.stems) > 4) or (mode == "6" and not six)
+        return (mode == "4" and bool({"guitar", "piano"} & set(self.stems))) or (mode == "6" and not six)
 
     def _describe_later(self, folder, song):
         """Listen to a song split before the app could, then name what's in Other."""
@@ -440,10 +452,16 @@ class MainWindow(QMainWindow):
         else:
             self.start_separation()
 
+    def split_drums(self):
+        """Split the drums part into kick, snare, toms, hi-hat, ride and crash."""
+        if self.idle and "drums" in self.stems:
+            self.start_separation("drums")
+
     def start_separation(self, mode=None):
-        if mode is not None:
+        if mode in separation.MODES:
             self._mode.setCurrentIndex(separation.MODES.index(mode))
-        mode = separation.MODES[self._mode.currentIndex()]
+        if mode != "drums":
+            mode = separation.MODES[self._mode.currentIndex()]
         self._separation = Separation(self, self.song, mode)
         self._separation.progress.connect(
             lambda value, text: self._say(f"{text}… {value:.0%}", value))
@@ -632,7 +650,10 @@ class MainWindow(QMainWindow):
 
         def find_beat():
             # Drums show the beat best, even if it's another part that is sent.
-            beat, tempo = detect_beat(stems["drums"]), settings[names[0]].tempo
+            drums = stems.get("drums")
+            if drums is None:  # the drums were split into kick, snare and so on
+                drums = sum(stems[name] for name in separation.DRUM_PARTS if name in stems)
+            beat, tempo = detect_beat(drums), settings[names[0]].tempo
             return beat and (round(beat[0] * tempo, 2), beat[1] / tempo)
 
         def done():
