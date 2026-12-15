@@ -5,8 +5,9 @@ December 2026. Each model split the same 60 seconds of three songs: a blues song
 recording with orchestra ("Opera arias"). Everything ran on the CPU of the laptop the app was built
 on (Intel i7-8565U, 4 cores), offline after a one-time download.
 
-The parts are in `test-audio/model-eval/<model>/<song>/`, and the clips in
-`test-audio/model-eval/clips/`, so they can be compared by ear. That folder is not in git.
+The parts were saved in `test-audio/model-eval/` to compare by ear, and deleted after
+listening to save space. The script that made them isn't kept either; the numbers below are
+what it measured.
 
 ## Results
 
