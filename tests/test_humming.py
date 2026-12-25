@@ -339,6 +339,34 @@ def check_talking():
     assert speech.understand(tune, []).text == HUM
     passed("a spoken message is split into its words and its hum")
 
+    # The more accurate model gets the spoken parts only, and Parakeet's words stand if it fails.
+    lengths = []
+
+    class Pretend:
+        def text(self, audio):
+            lengths.append(len(audio) / speech.RATE)
+            return ["Play it on a guitar.", "Then stop."][len(lengths) - 1]
+
+    kept = speech.installed, speech.transcriber, speech.warm_up
+    speech.installed, speech.transcriber = lambda: True, Pretend()
+    found = tokens + after
+    better = speech.reread(sound, speech.understand(sound, found), found)
+    assert better.text == f"Play it on a guitar. {HUM} Then stop." and len(better.hums) == 1, better
+    # What it was given (each with 0.2 s of quiet added) is what isn't the hum.
+    hummed = better.hums[0][1] - better.hums[0][0]
+    assert hummed > 2 and abs(sum(lengths) - 0.4 + hummed - len(sound) / SR) < 0.05, (lengths, better)
+    lengths.clear()
+    assert speech.reread(tune, speech.understand(tune, []), []).text == HUM and not lengths
+
+    class Broken:
+        def text(self, audio):
+            raise OSError("stopped")
+
+    speech.transcriber = Broken()
+    assert speech.reread(sound, speech.understand(sound, found), found).text == f"Play this on a guitar. {HUM} then stop"
+    speech.installed, speech.warm_up = lambda: False, lambda: None      # not in the rest of this check
+    passed("the more accurate model rereads the words around a hum, and isn't needed")
+
     app = QApplication.instance() or QApplication([])
     window = MainWindow()
     window.show()
@@ -367,6 +395,7 @@ def check_talking():
         assert want in sent[-1] and sent[-1].startswith("Play this on a guitar."), sent
     assert len(window.synth.notes) == 7 and panel._talk.text() == "Talk" and not panel.talk.working
     speech.missing, speech.words = real
+    speech.installed, speech.transcriber, speech.warm_up = kept
     passed(f"the Talk button sends what was said, with the hum as notes: {sent[-1]}")
     window.close()
     app.processEvents()

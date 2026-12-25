@@ -148,11 +148,23 @@ Press **Talk** (or F2), say what you want, and go quiet. You can hum in the midd
 distorted guitar: da da dum". Your speech is turned into text on this computer; only the text is
 sent to the assistant's model. **Speak** reads replies out loud with the voice in Windows.
 
-This needs a speech model once: NVIDIA's Parakeet TDT 0.6B v2 (482 MB, CC BY 4.0, English).
+Two speech models do this, both for English, and both are set up once:
 
-    .venv\Scripts\pip install sherpa-onnx==2.0.4
+- NVIDIA's Parakeet TDT 0.6B v2 (482 MB, CC BY 4.0) finds which parts are words and which are hums.
+- Cohere Transcribe 2 (2.3 GB, Apache 2.0) writes down the words. It uses 2.3 GB of memory while you
+  talk, and gives it back after 10 minutes without talking. Without it, Talk still works with
+  Parakeet's words, about 3 seconds sooner but with more mistakes when it's noisy.
+
     curl.exe -L -o models\parakeet.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
     tar -xf models\parakeet.tar.bz2 -C models
+    mkdir models\cohere-transcribe-2.0\llama
+    cd models\cohere-transcribe-2.0
+    curl.exe -LO https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/resolve/main/cohere-transcribe-2.0-Q8_0.gguf
+    curl.exe -LO https://huggingface.co/ggml-org/cohere-transcribe-2.0-GGUF/resolve/main/mmproj-cohere-transcribe-2.0-Q8_0.gguf
+    curl.exe -L -o llama.zip https://github.com/ggml-org/llama.cpp/releases/download/b13710/llama-b13710-bin-win-cpu-x64.zip
+    tar -xf llama.zip -C llama
+
+[docs/speech-eval.md](docs/speech-eval.md) compares the speech models that were tried.
 
 The assistant can only use the app's own controls (see `app/assistant/mcp_server.py`). It has no
 access to your files or to commands, and its exports never replace existing files.

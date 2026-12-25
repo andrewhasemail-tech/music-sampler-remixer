@@ -1,10 +1,14 @@
-"""Hearing speech, on this computer: Parakeet TDT 0.6B v2 (NVIDIA, CC BY 4.0) through sherpa-onnx.
+"""Hearing speech, on this computer, with two models.
 
-A spoken message can have a hum in the middle ("play this on a guitar: da da dum"). `understand`
-separates the two: the words become text, and each hum is cut out to be turned into notes.
+A spoken message can have a hum in the middle ("play this on a guitar: da da dum"). Parakeet TDT
+0.6B v2 (NVIDIA, CC BY 4.0, through sherpa-onnx) is quick and says when each word was, so
+`understand` can separate the two and each hum is cut out to be turned into notes. Then
+transcriber.py, which gets more words right but gives no times, writes down the spoken parts. Without
+it, Parakeet's own words are used.
 """
 
 import re
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -12,11 +16,13 @@ import numpy as np
 
 from app.engine.io import SAMPLE_RATE, AudioError
 from app.engine.separation import PROJECT
+from app.engine.transcriber import installed, transcriber
 
 FOLDER = PROJECT / "models" / "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
 FILES = {"encoder": "encoder.int8.onnx", "decoder": "decoder.int8.onnx", "joiner": "joiner.int8.onnx",
          "tokens": "tokens.txt"}
 RATE = 16000
+_loading = threading.Lock()
 HUM = "[hum]"
 LEAST_HUM = 1.0             # seconds
 # What a recognizer writes when someone sings "da da dum" or beatboxes.
@@ -48,23 +54,44 @@ def missing():
     return None
 
 
-@lru_cache(maxsize=1)
 def _recognizer():
+    with _loading:              # `warm_up` may be loading it already
+        return _load()
+
+
+@lru_cache(maxsize=1)
+def _load():
     import sherpa_onnx
     paths = {name: str(FOLDER / file) for name, file in FILES.items()}
     return sherpa_onnx.OfflineRecognizer.from_transducer(**paths, num_threads=4, model_type="nemo_transducer")
 
 
-def words(audio, rate=SAMPLE_RATE):
-    """[Word] with times, from mono audio."""
+def _prepared(audio, rate):
+    """At the models' rate, and loud enough for them."""
     import librosa
-    problem = missing()
-    if problem:
-        raise AudioError(problem)
     data = librosa.resample(np.asarray(audio, dtype=np.float32), orig_sr=rate, target_sr=RATE, res_type="soxr_hq")
     peak = float(np.abs(data).max(initial=0))
     if peak > 0:
         data = data * min(20.0, 0.7 / peak)
+    return data
+
+
+def warm_up():
+    """Load the models while the person is still talking."""
+    if installed():
+        try:
+            transcriber.start()
+        except OSError:
+            pass
+    _recognizer()
+
+
+def words(audio, rate=SAMPLE_RATE):
+    """[Word] with times, from mono audio."""
+    problem = missing()
+    if problem:
+        raise AudioError(problem)
+    data = _prepared(audio, rate)
     recognizer = _recognizer()
     stream = recognizer.create_stream()
     stream.accept_waveform(RATE, data)
@@ -144,5 +171,30 @@ def understand(audio, found, rate=SAMPLE_RATE):
     return Message(text, hums)
 
 
+def reread(audio, message, found, rate=SAMPLE_RATE):
+    """The same message, with its words from the more accurate model."""
+    audio = np.asarray(audio, dtype=np.float32)
+    stretches, _ = _sounding(audio, rate)
+    if not stretches or not installed():
+        return message
+    edges = [max(0.0, stretches[0][0] - 0.3)]
+    for start, end in message.hums:
+        edges += [start, end]
+    edges.append(min(len(audio) / rate, stretches[-1][1] + 0.4))
+    text = []
+    for i, (start, end) in enumerate(zip(edges[::2], edges[1::2])):
+        if i:
+            text.append(HUM)
+        # Without a word in it, the model would make one up.
+        if any(start - 0.1 <= (w.start + w.end) / 2 <= end + 0.1 for w in found):
+            piece = _prepared(audio[int(start * rate):int(end * rate)], rate)
+            try:
+                text.append(transcriber.text(np.concatenate([piece, np.zeros(RATE // 5, dtype=np.float32)])))
+            except OSError:
+                return message
+    return Message(" ".join(t for t in text if t), message.hums)
+
+
 def listen(audio, rate=SAMPLE_RATE):
-    return understand(audio, words(audio, rate), rate)
+    found = words(audio, rate)
+    return reread(audio, understand(audio, found, rate), found, rate)

@@ -2,11 +2,13 @@
 turns anything hummed in it into notes. Can read replies out loud with the voice in Windows."""
 
 import re
+import threading
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from app.engine import speech
 from app.engine.microphone import Microphone
+from app.engine.transcriber import transcriber
 from app.ui.workers import Task
 
 
@@ -50,6 +52,7 @@ class Talk(QObject):
         except Exception as error:
             self.failed.emit(str(error))
             return
+        threading.Thread(target=speech.warm_up, daemon=True).start()
         self._timer.start()
         self.changed.emit("Listening… talk, or hum. Go quiet to send.")
 
@@ -133,3 +136,4 @@ class Talk(QObject):
         self._timer.stop()
         self.microphone.cancel()
         self.hush()
+        transcriber.stop()
