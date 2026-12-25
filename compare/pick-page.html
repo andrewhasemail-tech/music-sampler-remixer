@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Blind bassline pick</title>
+<meta name="claude:search" content="A blind listening test for music clips, laid out like the pads of a drum machine. Tap a pad to hear a version, compare the four, and mark a favourite in each round. The makers' names are not on the page.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,500..800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#d9d6cf,#1b1a18);--ink:light-dark(#1d1b19,#f1ede4);--pad:light-dark(#3a3835,#36332f);--lit:#ff5a36;--soft:light-dark(#54504a,#b9b2a6);--line:light-dark(#aaa59b,#4a4641)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 17px/1.5 Archivo,system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:28px 16px 56px}
+h1{font-size:clamp(34px,8vw,50px);line-height:1.05;font-stretch:80%;font-weight:800;margin:0 0 10px}
+h2{font-size:25px;line-height:1.15;font-stretch:85%;font-weight:750;margin:44px 0 6px}
+p{margin:0 0 14px;max-width:62ch}
+button{font:inherit;color:inherit;cursor:pointer;min-height:44px}
+button:focus-visible{outline:3px solid var(--lit);outline-offset:3px}
+.pads{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.pad{display:block;width:100%;aspect-ratio:5/3;border:0;border-radius:10px;background:var(--pad);color:#fff;text-align:left;padding:12px 16px;position:relative;overflow:hidden;box-shadow:inset 0 2px 0 #ffffff24,0 5px 0 #0006}
+.pad b{font-size:clamp(38px,10vw,58px);line-height:1;font-weight:800;font-stretch:80%;display:block}
+.pad span{position:absolute;left:16px;bottom:14px;font-size:15px}
+.pad i{position:absolute;left:0;bottom:0;height:6px;width:0;background:#fff}
+.pad[aria-pressed=true]{background:#d23a18}
+.pick{width:100%;margin-top:12px;border:2px solid var(--line);background:none;border-radius:8px}
+.pick[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.how{display:inline-flex;border:2px solid var(--line);border-radius:8px;overflow:hidden;margin:2px 0 16px}
+.how button{border:0;background:none;padding:0 16px}
+.how [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#say{margin-top:44px;padding-top:20px;border-top:2px solid var(--line)}
+#say strong{display:block;font-size:22px;margin:4px 0 12px}
+#copy{border:0;border-radius:8px;background:#d23a18;color:#fff;padding:0 20px}
+</style></head><body><main>
+<h1>Pick the best bassline</h1>
+<p>Four Claude models got the same request. Tap a pad to listen, then pick the one you would keep. Headphones help, because phone speakers lose the low notes.</p>
+<div id="rounds"></div>
+<section id="say"><span>Reply in the chat thread with:</span><strong id="words" role="status">your two letters</strong>
+<button id="copy" type="button">Copy</button></section>
+</main>
+<script>
+{
+const ROUNDS = [
+  { id: 'bass', word: 'Bassline', title: 'Round 1: the bassline', ask: '“Write a funky bassline that fits this groove, for all 8 bars.” The keys and drums are the same each time.', ways: [['mix', 'With the groove'], ['solo', 'Bass alone']], letters: 'ABCD' },
+  { id: 'beat', word: 'beat', title: 'Round 2: a beat from nothing', ask: '“Make me a 4-bar lo-fi beat in D minor at 82 BPM, with drums, chords and a bassline.”', ways: [['mix', '']], letters: 'EFGH' },
+];
+const audio = new Audio(), way = { bass: 'mix', beat: 'mix' }, picks = {};
+let on = null;
+const $ = (q) => document.querySelector(q), all = (q) => [...document.querySelectorAll(q)];
+$('#rounds').innerHTML = ROUNDS.map((r) => `<section><h2>${r.title}</h2><p>${r.ask}</p>
+${r.ways.length > 1 ? `<div class="how">${r.ways.map(([w, name]) => `<button type="button" data-round="${r.id}" data-way="${w}">${name}</button>`).join('')}</div>` : ''}
+<div class="pads">${[...r.letters].map((l) => `<div><button type="button" class="pad" data-round="${r.id}" data-pad="${l}" aria-label="Play ${l}"><b>${l}</b><span>Play</span><i></i></button>
+<button type="button" class="pick" data-round="${r.id}" data-pick="${l}">Pick ${l}</button></div>`).join('')}</div></section>`).join('');
+function show() {
+  all('.pad').forEach((b) => { const yes = on === b.dataset.pad && !audio.paused; b.setAttribute('aria-pressed', yes); b.querySelector('span').textContent = yes ? 'Stop' : 'Play'; if (!yes) b.querySelector('i').style.width = 0; });
+  all('[data-way]').forEach((b) => b.setAttribute('aria-pressed', way[b.dataset.round] === b.dataset.way));
+  all('.pick').forEach((b) => { const yes = picks[b.dataset.round] === b.dataset.pick; b.setAttribute('aria-pressed', yes); b.textContent = (yes ? 'Picked ' : 'Pick ') + b.dataset.pick; });
+  const said = ROUNDS.filter((r) => picks[r.id]).map((r) => r.word + ' ' + picks[r.id]);
+  $('#words').textContent = said.length ? said.join(', ') : 'your two letters';
+}
+function play(round, letter, from = 0) {
+  on = letter;
+  audio.src = `${letter}-${way[round]}.mp3`;
+  audio.play().then(() => { if (from) audio.currentTime = from; }).catch(() => {}).finally(show);
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const { pad, pick, way: w, round } = b.dataset;
+  if (pad) on === pad && !audio.paused ? audio.pause() : play(round, pad);
+  if (pick) picks[round] = picks[round] === pick ? null : pick;
+  if (w) { way[round] = w; if (!audio.paused && ROUNDS.find((r) => r.id === round).letters.includes(on)) play(round, on, audio.currentTime); }
+  if (b.id === 'copy') navigator.clipboard.writeText($('#words').textContent).then(() => { b.textContent = 'Copied'; setTimeout(() => (b.textContent = 'Copy'), 1500); }).catch(() => {});
+  show();
+});
+audio.addEventListener('timeupdate', () => { const bar = $(`[data-pad="${on}"] i`); if (bar && audio.duration) bar.style.width = 100 * audio.currentTime / audio.duration + '%'; });
+audio.addEventListener('ended', show); audio.addEventListener('pause', show);
+show();
+}
+</script></body></html>
