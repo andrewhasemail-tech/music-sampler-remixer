@@ -30,6 +30,7 @@ from app.ui import reproduce, sources
 from app.ui.analysis_panel import AnalysisPanel
 from app.ui.synth_view import SynthView
 from app.ui.track_row import TrackRow
+from app.ui.update_button import UpdateButton
 from app.ui.workers import Separation, Task
 
 PAGES = ("mixer", "lab", "synth")
@@ -98,6 +99,8 @@ class MainWindow(QMainWindow):
             tabs.addWidget(tab)
             self._tabs[page] = tab
         tabs.addStretch()
+        self.update_button = UpdateButton(self)
+        tabs.addWidget(self.update_button)
 
         self._song_label = QLabel("No song open", objectName="heading")
         self._open_button = QPushButton("Open song")

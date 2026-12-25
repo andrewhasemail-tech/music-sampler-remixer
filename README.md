@@ -11,6 +11,12 @@ Double-click **Music Sampler Remixer** on the desktop, or `run.bat` in this fold
 
 ![The Mixer](docs/screenshot-v4.png)
 
+**Update** (top right) looks for a newer version on GitHub and tells you what changed. If you
+choose **Update and restart**, the app closes, installs it and opens again. Mixes, exports,
+settings and downloaded models are kept. If the new version doesn't start, the old one is put back.
+It never replaces a file with changes that weren't published; it says which ones instead.
+This needs [Git](https://git-scm.com), signed in to GitHub. The published version is the `main` branch.
+
 **Stem Lab: take a song apart**
 
 1. Open a song or video, or drop one on the window.
@@ -193,6 +199,7 @@ After that no internet is needed.
 - `app/engine`: decoding and encoding, separation, effects, mixing, mixer projects, the synth
   (`synth.py` makes the sound, `synth_player.py` plays it live and records)
 - `app/ui`: the window
+- `app/updater.py`: finding and installing new versions (its log is `logs/update.log`)
 - `app/assistant`: the choice of model (`models.py`), running Claude (`claude.py`) or another model
   (`open_model.py`), and the tools they can use
 - `assets`: the icon, and the script that draws it
@@ -202,6 +209,7 @@ After that no internet is needed.
   recording, MIDI files and its tab), `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude),
   `test_models.py` checks choosing a model, with stand-ins for Ollama, LM Studio and OpenRouter,
   `test_humming.py` checks humming, guitars and talking with made-up voices,
+  `test_updater.py` and `test_update_button.py` check updating, with a made-up GitHub,
   `test_analysis.py` checks analysis, copying parts and changing them.
   `measure_accuracy.py <songs>` measures accuracy (for songs, split them first).
 
