@@ -23,7 +23,7 @@ class Microphone:
         self.started = 0.0           # time.perf_counter() at the first recorded sample
         self._loud = 0               # blocks louder than the room
         self._last_sound = 0.0       # seconds into the recording
-        self._room = []
+        self._voice = 0.0            # how loud the person is, roughly
         self._broken = False
         Output.restarting.append(self._sound_system)
 
@@ -37,7 +37,7 @@ class Microphone:
 
     def start(self):
         self.cancel()
-        self._blocks, self._frames, self._loud, self._room = [], 0, 0, []
+        self._blocks, self._frames, self._loud, self._voice = [], 0, 0, 0.0
         self.level = self._last_sound = 0.0
         self._broken = False
         try:
@@ -62,16 +62,21 @@ class Microphone:
             self._blocks.append(block)
             self._frames += len(block)
         loud = float(np.sqrt((block ** 2).mean()))
-        self._room = (self._room + [loud])[-250:]        # the last 5 seconds
-        room = np.percentile(self._room, 10)
         self.level = float(np.clip((20 * np.log10(loud + 1e-6) + 55) / 50, 0, 1))
-        if loud > max(0.004, 3.5 * room) or (self._loud > 5 and loud > 0.05):
+        # Quiet is judged against the person's own loudness, so a fan in the room doesn't keep the
+        # recording going, and someone who starts at once isn't taken for the room.
+        if loud > max(0.006, 0.12 * self._voice):
+            self._voice = max(loud, 0.995 * self._voice)
             self._loud += 1
             self._last_sound = self.seconds
 
     @property
     def heard_something(self):
         return self._loud >= 6
+
+    def forget_sounds(self):
+        """What it heard so far wasn't the person (it was the count-in)."""
+        self._loud, self._voice = 0, 0.0
 
     @property
     def finished(self):

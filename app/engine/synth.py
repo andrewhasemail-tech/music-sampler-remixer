@@ -69,6 +69,7 @@ class Patch:
     mono: bool = False
     drive: float = 0.0
     chorus: float = 0.0
+    phaser: float = 0.0
     delay: float = 0.0
     delay_beats: float = 0.75     # the delay's time, in beats
     delay_feedback: float = 0.35
@@ -118,7 +119,7 @@ RANGES = {
     "filter_attack": (0.001, 5), "filter_decay": (0.005, 5), "filter_sustain": (0, 1),
     "filter_release": (0.005, 8), "attack": (0.001, 5), "decay": (0.005, 5), "sustain": (0, 1),
     "release": (0.005, 8), "lfo_rate": (0.05, 20), "lfo_pitch": (0, 1200), "lfo_filter": (0, 4),
-    "lfo_amp": (0, 1), "glide": (0, 1), "drive": (0, 1), "chorus": (0, 1), "delay": (0, 1),
+    "lfo_amp": (0, 1), "glide": (0, 1), "drive": (0, 1), "chorus": (0, 1), "phaser": (0, 1), "delay": (0, 1),
     "delay_beats": (0.125, 2), "delay_feedback": (0, 0.9), "reverb": (0, 1), "volume": (0, 1),
 }
 
@@ -162,6 +163,10 @@ PRESETS = [
           osc2_level=0.5, osc3_wave="sine", osc3_octave=-1, osc3_level=0.5,
           cutoff=8000, attack=0.005, decay=0.1, sustain=1.0, release=0.08,
           lfo_rate=6.5, lfo_amp=0.1, chorus=0.5, reverb=0.2, volume=0.25),
+    Patch(name="Phaser Organ", osc1_wave="triangle", osc1_level=0.7, osc2_wave="saw", osc2_octave=1,
+          osc2_level=0.25, osc3_wave="sine", osc3_octave=-1, osc3_level=0.5,
+          cutoff=7000, attack=0.005, decay=0.1, sustain=1.0, release=0.08,
+          phaser=1.0, drive=0.1, reverb=0.15, volume=0.3),
     Patch(name="Brass", osc1_wave="saw", osc1_level=0.8, osc2_wave="saw", osc2_detune=6,
           osc2_level=0.6, cutoff=700, resonance=0.1, filter_env=2.2, filter_attack=0.08,
           filter_decay=0.5, filter_sustain=0.5, attack=0.04, decay=0.3, sustain=0.8,
@@ -392,7 +397,7 @@ class Synth:
         self._last_note = None
         self.bpm = bpm
         # The effects are kept between patch changes, so their tails carry on.
-        self._effects = (pedalboard.Distortion(0), pedalboard.Chorus(mix=0),
+        self._effects = (pedalboard.Distortion(0), pedalboard.Chorus(mix=0), pedalboard.Phaser(mix=0),
                          pedalboard.Delay(mix=0), pedalboard.Reverb(wet_level=0, dry_level=1))
         self._limiter = pedalboard.Limiter(threshold_db=-1.0, release_ms=80)
         self._board = pedalboard.Pedalboard([])
@@ -403,10 +408,13 @@ class Synth:
             self.patch = patch
             self.bpm = bpm or self.bpm
             self._params = parameters(patch)
-            drive, chorus, delay, reverb = self._effects
+            drive, chorus, phaser, delay, reverb = self._effects
             drive.drive_db = 30 * patch.drive
             chorus.mix = 0.6 * patch.chorus
             chorus.rate_hz, chorus.depth, chorus.centre_delay_ms = 0.8, 0.3, 8.0
+            phaser.mix = 0.5 * patch.phaser      # half and half is where the notches are deepest
+            phaser.rate_hz, phaser.depth = 0.5, 0.6
+            phaser.centre_frequency_hz, phaser.feedback = 1100, 0.5 * patch.phaser
             delay.delay_seconds = min(2.0, patch.delay_beats * 60 / self.bpm)
             delay.feedback = patch.delay_feedback
             delay.mix = 0.5 * patch.delay
@@ -414,7 +422,7 @@ class Synth:
             reverb.wet_level = 0.45 * patch.reverb
             reverb.dry_level = 1.0 - 0.3 * patch.reverb
             reverb.width = 1.0
-            used = (patch.drive, patch.chorus, patch.delay, patch.reverb)
+            used = (patch.drive, patch.chorus, patch.phaser, patch.delay, patch.reverb)
             self._board = pedalboard.Pedalboard(
                 [effect for effect, amount in zip(self._effects, used) if amount > 0] + [self._limiter])
 

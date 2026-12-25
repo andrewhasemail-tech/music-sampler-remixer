@@ -1,6 +1,6 @@
 """Checks humming: made-up hums and beatboxing with known answers, guitar sounds, and the Hum
 strip in the Synth tab with a pretend microphone. Plays nothing out loud, records nothing.
-Run: .venv\\Scripts\\python tests\\test_humming.py [notes|window|tools]   (all by default)"""
+Run: .venv\\Scripts\\python tests\\test_humming.py [notes|window|tools|talking]   (all by default)"""
 
 import os
 import shutil
@@ -138,6 +138,13 @@ def check_ending():
     assert mic.heard_something and not mic.finished
     feed(0.0008, 1.2)
     assert mic.finished
+    mic.cancel()
+    mic._loud, mic._voice = 0, 0.0
+    feed(0.1, 3)            # someone starts at once, in a room with a loud fan
+    feed(0.009, 1)
+    assert mic.heard_something and not mic.finished
+    feed(0.009, 1.2)
+    assert mic.finished
     passed("recording waits for a sound, keeps going through a short rest, and ends after quiet")
 
 
@@ -148,7 +155,7 @@ class PretendMicrophone(microphone.Microphone):
 
     def start(self):
         self.cancel()
-        self._loud, self._room, self._broken = 0, [], False
+        self._loud, self._voice, self._broken = 0, 0.0, False
         self._stream = type("Stream", (), {"close": lambda s: None})()
         self._latency = 0.0
         threading.Thread(target=self._feed, args=(self._stream,), daemon=True).start()
@@ -306,6 +313,65 @@ def check_tools():
     app.processEvents()
 
 
+def check_talking():
+    from PySide6.QtWidgets import QApplication
+
+    from app.engine import speech
+    from app.engine.speech import HUM, Word
+    from app.ui.main_window import MainWindow
+
+    tokens = speech.join_tokens([" Play", " this", " on", " a", " gui", "tar", "."], [0.1, .4, .6, .7, .8, 1.0, 1.2], 9)
+    assert [w.text for w in tokens] == ["Play", "this", "on", "a", "guitar."]
+    # 1.4 s of talking (noise will do here), then a hum, then more talking.
+    rng = np.random.default_rng(3)
+    tune = hum(RIFF[:7], 112, seed=4)
+    voice = lambda seconds: (0.1 * rng.normal(0, 1, int(seconds * SR))).astype(np.float32)
+    quiet = np.zeros(int(0.3 * SR), dtype=np.float32)
+    sound = np.concatenate([voice(1.4), quiet, tune, quiet, voice(0.8)])
+    begin, end = 1.7, 1.7 + len(tune) / SR
+    after = [Word("then", end + .3, end + .6), Word("stop", end + .6, end + 1.1)]
+    for between in ([], [Word("Da", begin + .5, begin + .8), Word("dum,", begin + .9, begin + 1.2), Word("mm-hmm.", begin + 2, begin + 2.4)]):
+        message = speech.understand(sound, tokens + between + after)
+        assert message.text == f"Play this on a guitar. {HUM} then stop", message
+        assert len(message.hums) == 1 and abs(message.hums[0][0] - begin - .4) < .15, (message, begin)
+    said = speech.understand(sound[:int(1.4 * SR)], tokens)
+    assert said.text == "Play this on a guitar." and not said.hums
+    assert speech.understand(tune, []).text == HUM
+    passed("a spoken message is split into its words and its hum")
+
+    app = QApplication.instance() or QApplication([])
+    window = MainWindow()
+    window.show()
+    panel, sent = window.assistant, []
+    panel._set_state("ready")
+    panel.conversation.send = sent.append
+    panel.check_model = lambda: None
+    shown = lambda: [panel._list.itemAt(i).widget().text() for i in range(panel._list.count()) if panel._list.itemAt(i).widget()]
+    real = speech.missing, speech.words
+    speech.missing = lambda: "The speech model isn't installed yet."
+    panel._talk.click()
+    assert "isn't installed" in shown()[-1] and not panel.talk.listening
+    speech.missing = lambda: None
+    speech.words = lambda audio, rate=SR: tokens
+    panel.talk.microphone = PretendMicrophone()
+    for sound, want in ((voice(1.4), "Play this on a guitar."), (np.concatenate([voice(1.4), quiet, tune]), "[hum: a tune")):
+        panel.talk.microphone.sound = sound
+        panel._set_state("ready")
+        panel._talk.click()
+        assert panel._talk.text() == "Done"
+        end, count = time.time() + 60, len(sent)
+        while len(sent) == count:
+            assert time.time() < end, "timed out"
+            app.processEvents()
+            time.sleep(0.005)
+        assert want in sent[-1] and sent[-1].startswith("Play this on a guitar."), sent
+    assert len(window.synth.notes) == 7 and panel._talk.text() == "Talk" and not panel.talk.working
+    speech.missing, speech.words = real
+    passed(f"the Talk button sends what was said, with the hum as notes: {sent[-1]}")
+    window.close()
+    app.processEvents()
+
+
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     if which in ("notes", "all"):
@@ -316,6 +382,8 @@ def main():
         check_window()
     if which in ("tools", "all"):
         check_tools()
+    if which in ("talking", "all"):
+        check_talking()
     shutil.rmtree(WORK, ignore_errors=True)
     print("\nALL PASSED")
 

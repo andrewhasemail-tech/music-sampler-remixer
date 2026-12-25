@@ -1,15 +1,20 @@
 """The chat with the assistant."""
 
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from app.assistant import models
 from app.assistant.claude import Account, Conversation
 from app.assistant.tools import Bridge, Tools
+from app.ui.controls import toggle
 from app.ui.model_dialog import Lookup, ModelDialog
+from app.ui.talk import Talk
 
 SUGGESTIONS = (
+    "Make a funky disco groove",
+    "Let me hum a riff for the guitar",
     "Suggest a remix idea",
     "Make the bass punchier",
     "Isolate the drums for a sample",
@@ -101,6 +106,11 @@ class AssistantPanel(QFrame):
         self.account.changed.connect(self._on_account)
         self._lookup = Lookup(self)  # whether a model other than Claude can be used
         self._lookup.found.connect(self._on_lookup)
+        self.talk = Talk(window)
+        self.talk.changed.connect(self._on_talk)
+        self.talk.heard.connect(self._on_heard)
+        self.talk.failed.connect(lambda message: self._bubble(message, "error"))
+        self._talking = ""       # what the microphone is doing
         self._build()
         try:
             self.conversation.choice = models.choice()
@@ -142,7 +152,13 @@ class AssistantPanel(QFrame):
         self._send.clicked.connect(self._on_send)
         self._stop = QPushButton("Stop")
         self._stop.clicked.connect(self._on_stop)
+        self._talk = QPushButton("Talk", objectName="record")
+        self._talk.setToolTip("Say what you want, and hum or beatbox if you like (F2). It is sent when you go quiet.")
+        self._talk.clicked.connect(self.talk.toggle)
+        shortcut = QShortcut(QKeySequence("F2"), self.talk.parent())
+        shortcut.activated.connect(lambda: self._talk.isEnabled() and self.talk.toggle())
         entry = QHBoxLayout()
+        entry.addWidget(self._talk)
         entry.addWidget(self._input, 1)
         entry.addWidget(self._send)
         entry.addWidget(self._stop)
@@ -157,6 +173,9 @@ class AssistantPanel(QFrame):
         top = QHBoxLayout()
         top.addWidget(QLabel("Assistant", objectName="heading"))
         top.addStretch()
+        self._aloud = toggle("Speak", "option", "Read replies out loud", 56)
+        self._aloud.toggled.connect(lambda on: None if on else self.talk.hush())
+        top.addWidget(self._aloud)
         top.addWidget(self._model)
         layout.addLayout(top)
         layout.addWidget(self._notice)
@@ -231,7 +250,21 @@ class AssistantPanel(QFrame):
         self._send.setEnabled(ready)
         self._send.setVisible(not busy)
         self._stop.setVisible(busy)
-        self._activity.setVisible(busy)
+        self._activity.setVisible(busy or bool(self._talking))
+        self._talk.setEnabled(ready and not busy and not self.talk.working)
+        self._talk.setText("Done" if self.talk.listening else "Talk")
+
+    # ---- talking ----
+
+    def _on_talk(self, doing):
+        self._talking = doing
+        if doing:
+            self._activity.setText(doing)
+        self._update()
+
+    def _on_heard(self, text):
+        if not self.ask(text):       # it can't answer now: keep the words
+            self._input.setText(text)
 
     # ---- chatting ----
 
@@ -272,6 +305,8 @@ class AssistantPanel(QFrame):
 
     def _end_turn(self):
         self._update()
+        if self._aloud.isChecked() and self._reply_text:
+            self.talk.say(self._reply_text)
         self._input.setFocus()
 
     def _on_stop(self):
@@ -298,5 +333,6 @@ class AssistantPanel(QFrame):
         self._update()
 
     def shutdown(self):
+        self.talk.shutdown()
         self.conversation.stop()
         self.account.shutdown()

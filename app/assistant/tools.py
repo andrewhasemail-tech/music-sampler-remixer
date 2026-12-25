@@ -492,13 +492,22 @@ class Tools(AnalysisTools, MakingTools):
             raise ToolError("action must be play or stop.")
         return {"playing": view.player.playing}
 
-    def send_synth_to_mixer(self, reply, track=None, replace_copy=False):
+    def send_synth_to_mixer(self, reply, track=None, replace_copy=False, fill_mix=False, play=False):
         if track is not None:
             self._track(track)
         if replace_copy and not self._window.synth.linked.get("copy"):
             raise ToolError("The Synth part isn't a copy that's already in the Mixer.")
+        if fill_mix:
+            self._fill_mix()
+
+        def sent():
+            if play:
+                self._window.synth.stop()
+                self._window.show_page("mixer")
+                self._loop_mix()
+            reply(self.get_mixer())
         self._window.synth.send_to_mixer(
-            track, replace_copy=replace_copy, on_done=lambda: reply(self.get_mixer()),
+            track, replace_copy=replace_copy, on_done=sent,
             on_failed=lambda message: reply({"error": message}))
 
     def export_synth_midi(self, name="Synth part"):

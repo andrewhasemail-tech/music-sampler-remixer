@@ -332,6 +332,7 @@ class SynthPanel(QFrame):
                           ("lfo_amp", "Volume", 0, 1, 100, lambda v: f"{v:.0%}"))),
         ("Effects", (("drive", "Drive", 0, 1, 100, lambda v: f"{v:.0%}"),
                      ("chorus", "Chorus", 0, 1, 100, lambda v: f"{v:.0%}"),
+                     ("phaser", "Phaser", 0, 1, 100, lambda v: f"{v:.0%}"),
                      ("delay", "Echo", 0, 1, 100, lambda v: f"{v:.0%}"),
                      ("delay_beats", "Echo time", 0.125, 2, 1000, lambda v: f"{v:.3g} beat"),
                      ("delay_feedback", "Echo repeats", 0, 0.9, 100, lambda v: f"{v:.0%}"),

@@ -117,6 +117,18 @@ class MakingTools:
             window.mixer.edit(cleared)
         view.send_to_mixer(replace_track, on_done=sent, on_failed=lambda message: reply({"error": message}))
 
+    def _fill_mix(self):
+        """Repeat the Synth part until it is as long as the longest synth part in the mix."""
+        view = self._window.synth
+        here = {t.id for t in self._window.mixer.project.tracks if t.clips}
+        most = max((round(bars) for track, bars in view.sent_bars.items() if track in here), default=0)
+        bars = view.bars_box.value()
+        if not view.notes or most <= bars:
+            return
+        notes = [replace(n, start=n.start + turn * bars * 4) for turn in range(math.ceil(most / bars)) for n in view.notes]
+        view.set_notes([n for n in notes if n.start < most * 4])
+        view.bars_box.setValue(most)
+
     def _loop_mix(self):
         """Play the mix round and round, over whole bars."""
         mixer = self._window.mixer

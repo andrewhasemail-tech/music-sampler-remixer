@@ -77,7 +77,7 @@ The **Synth** tab is a synthesizer for making your own parts.
 - **Play it** with the computer keyboard: A S D F G H J K are the white keys and W E T Y U the
   black ones, from C. **Z** and **X** move down and up an octave. You can also click the piano at
   the bottom, or plug in a MIDI keyboard before opening the tab.
-- **Choose a sound** from the **Sound** list (14 of them: basses, pads, leads, keys, bells…) and
+- **Choose a sound** from the **Sound** list (15 of them: basses, pads, leads, keys, organs, bells…) and
   change it with the sliders on the right: three oscillators, the filter and its envelope, the
   volume envelope, the wobble (LFO) and the effects.
 - **Record**: press **● Record**, wait for the 4 counting clicks, and play. It goes round the
@@ -88,8 +88,16 @@ The **Synth** tab is a synthesizer for making your own parts.
   the last change.
 - **Send to Mixer** turns the part into sound with the current synth sound, on a new Mixer track
   (▾ picks a track). The notes stay in the Synth tab, so you can change the sound and send it again.
+- **Hum it**: press **● Hum it**, then hum a tune, sing a riff ("da da dum") or beatbox ("boom ts
+  kah ts"), and go quiet. It plays back as the instrument in **Play it with**, on a loop. Choose
+  another instrument to hear the same hum with that. When the Mixer already has a beat, it counts
+  you in and keeps to it; **With the mix** plays the mix meanwhile (use headphones). Separate
+  notes ("da da da") are heard better than one long slide. If the timing is off, choose
+  **Count me in**. The sound of your voice isn't saved or sent anywhere.
+
+  ![Humming a riff](docs/screenshot-hum.png)
 - **MIDI…** saves the notes as a `.mid` file for other music software, or opens one.
-- **Instrument**: the synth, or a drum kit (808, Acoustic-ish, Electro, or the song's own drums
+- **Instrument**: the synth, a guitar (clean, distorted, power chords or plucked bass), or a drum kit (808, Acoustic-ish, Electro, or the song's own drums
   cut from a split song).
 - **Copy a part…** listens to one part of the split song (bass, vocals, guitar, drums…), writes
   its notes on the song's beat, picks a sound close to it, and puts the copy on a Mixer track
@@ -130,6 +138,22 @@ Things to ask it: "analyze my song, is the mix muddy?", "what key and chords is 
 "compare the kick and the bass", "copy the bassline and play it with a different sound",
 "move the copy up two steps in the key", "make the drums half-time".
 
+It can also build a track from a sentence, such as "make a funky disco groove with organ chords
+and a bassline": each instrument gets its own Mixer track, and the mix loops. Say "let me hum a
+riff for the guitar" and it listens.
+
+### Talking to the assistant
+
+Press **Talk** (or F2), say what you want, and go quiet. You can hum in the middle: "play this on a
+distorted guitar: da da dum". Your speech is turned into text on this computer; only the text is
+sent to the assistant's model. **Speak** reads replies out loud with the voice in Windows.
+
+This needs a speech model once: NVIDIA's Parakeet TDT 0.6B v2 (482 MB, CC BY 4.0, English).
+
+    .venv\Scripts\pip install sherpa-onnx==2.0.4
+    curl.exe -L -o models\parakeet.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2
+    tar -xf models\parakeet.tar.bz2 -C models
+
 The assistant can only use the app's own controls (see `app/assistant/mcp_server.py`). It has no
 access to your files or to commands, and its exports never replace existing files.
 
@@ -165,6 +189,7 @@ After that no internet is needed.
   `test_mixer_window.py` drive the two views, `test_synth.py` checks the synth (pitch, envelopes,
   recording, MIDI files and its tab), `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude),
   `test_models.py` checks choosing a model, with stand-ins for Ollama, LM Studio and OpenRouter,
+  `test_humming.py` checks humming, guitars and talking with made-up voices,
   `test_analysis.py` checks analysis, copying parts and changing them.
   `measure_accuracy.py <songs>` measures accuracy (for songs, split them first).
 

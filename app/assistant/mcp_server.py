@@ -312,11 +312,14 @@ def synth_playback(action: Literal["play", "stop"]) -> str:
 
 
 @server.tool(structured_output=False)
-def send_synth_to_mixer(track: str | None = None, replace_copy: bool = False) -> str:
+def send_synth_to_mixer(track: str | None = None, replace_copy: bool = False, fill_mix: bool = False,
+                        play: bool = False) -> str:
     """Turn the Synth part into sound with the current synth sound and add it to the Mixer on a
     new track, or on the given track id. For a copy made by reproduce_part, replace_copy=true
-    updates the copy's own track in place, still lined up with the original."""
-    return call("send_synth_to_mixer", track=track, replace_copy=replace_copy)
+    updates the copy's own track in place, still lined up with the original. fill_mix first
+    repeats a short part, such as a 2-bar hum, until it is as long as the other synth parts.
+    play loops the mix afterwards."""
+    return call("send_synth_to_mixer", track=track, replace_copy=replace_copy, fill_mix=fill_mix, play=play)
 
 
 @server.tool(structured_output=False)
@@ -538,7 +541,7 @@ def write_part(
     - notes: steps of step_beats beats each, such as "A2 - . A3 C3 - E3 .": a note name starts a
       note, - holds it, . rests, + joins notes (C4+E4), ! accents. Repeats to fill the bars.
     sound: a preset (Fat Bass, 808 Sub, Acid Line, Warm Pad, Strings, Super Lead, Square Lead,
-    Pluck, Electric Keys, Organ, Brass, Bell, Chiptune), a guitar (Guitar: Clean, Guitar:
+    Pluck, Electric Keys, Organ, Phaser Organ, Brass, Bell, Chiptune), a guitar (Guitar: Clean, Guitar:
     Distorted, Guitar: Power chords, Guitar: Plucked bass) or, for drums, Drums: 808, Drums:
     Acoustic-ish or Drums: Electro. bpm is only for the first part: later parts use the mix's.
     replace_track rewrites the part on that track id instead of adding a track."""

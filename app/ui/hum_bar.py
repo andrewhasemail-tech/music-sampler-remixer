@@ -194,6 +194,7 @@ class HumBar(QFrame):
                 self.status.setText(f"Get ready… {int(left / 60 * self._bpm) + 1}")
                 if left < 0.4 * 60 / self._bpm:
                     self._silence_clicks()
+                microphone.forget_sounds()
                 return
             self.status.setText("Now! Hum, then go quiet to finish.")
         elif microphone.heard_something:
@@ -339,7 +340,7 @@ class HumBar(QFrame):
             what = ", ".join(f"{number} {name}" for name, number in counts.items())
         else:
             what = f"{count} note{'s' if count != 1 else ''}" + (f", {heard.key}" if heard.key else "")
-        return f"Heard {what}, {heard.bpm:.0f} BPM. Not right? Fix notes above, or hum it again."
+        return f"Heard {what}, {heard.bpm:.0f} BPM. Not right? Fix the notes below, or hum it again."
 
     def shutdown(self):
         self._timer.stop()
