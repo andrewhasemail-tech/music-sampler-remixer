@@ -1,6 +1,6 @@
-"""The tools Claude can use, offered over MCP.
+"""The tools the assistant can use, offered over MCP.
 
-Claude Code starts this as a separate process. Each tool passes its call to the
+Claude Code starts this as a separate process, and open_model.py uses it for other models. Each tool passes its call to the
 running app through a local connection protected by a random token, and the app
 does the work. This file stands alone and can't touch files or run commands.
 """

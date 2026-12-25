@@ -1,6 +1,6 @@
-"""Talking to Claude through Claude Code on this computer.
+"""Talking to the chosen model: Claude through Claude Code, or another through open_model.py.
 
-It uses whichever Claude account the user signed in to Claude Code with. The
+Claude Code uses whichever Claude account the user signed in to it with. The
 app never sees the login.
 """
 
@@ -14,9 +14,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
+from app.assistant import models
 from app.engine.separation import PROJECT
 
-MODEL = "sonnet"
 TOOL_PREFIX = "mcp__remixer__"
 
 SYSTEM_PROMPT = """\
@@ -103,7 +103,7 @@ def _process(parent, environment):
 class Account(QObject):
     """Finds out whether Claude Code is installed and signed in."""
 
-    changed = Signal(str)  # "missing", "signed_out" or "ready"
+    changed = Signal(str)  # "missing", "signed_out", "not_plan" or "ready"
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -135,11 +135,16 @@ class Account(QObject):
 
     def _checked(self):
         try:
-            signed_in = json.loads(self._check.readAllStandardOutput().data())["loggedIn"]
-        except (ValueError, KeyError):
-            signed_in = False
+            status = json.loads(self._check.readAllStandardOutput().data())
+            if not status["loggedIn"]:
+                state = "signed_out"
+            else:  # other ways of signing in can be billed separately from the plan
+                state = ("ready" if status.get("authMethod") in ("claude.ai", "oauth_token")
+                         else "not_plan")
+        except (ValueError, KeyError, TypeError):
+            state = "signed_out"
         self._end_check()
-        self.changed.emit("ready" if signed_in else "signed_out")
+        self.changed.emit(state)
 
     def sign_in(self):
         """Open Claude Code's own sign-in, which continues in the browser."""
@@ -161,7 +166,8 @@ class Account(QObject):
 
 
 class Conversation(QObject):
-    """One conversation. Each message runs Claude Code once and resumes it."""
+    """One conversation. Each message runs Claude Code once and resumes it, or runs
+    open_model.py once with the earlier messages."""
 
     text = Signal(str)       # more of the reply
     new_block = Signal()     # the reply continues after using a tool
@@ -172,7 +178,9 @@ class Conversation(QObject):
     def __init__(self, parent, bridge):
         super().__init__(parent)
         self._bridge = bridge
-        self._session = None
+        self.choice = dict(models.DEFAULT)  # {"connection", "model"}
+        self._session = None  # Claude Code's own memory of the conversation
+        self._history = []    # what other models have been told, a list of messages per turn
         self._process = None
 
     @property
@@ -187,7 +195,7 @@ class Conversation(QObject):
             "env": {"REMIXER_PORT": "${REMIXER_PORT}", "REMIXER_TOKEN": "${REMIXER_TOKEN}"}}}}
         arguments = [
             "-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-            "--model", MODEL, "--system-prompt", SYSTEM_PROMPT,
+            "--model", self.choice["model"], "--system-prompt", SYSTEM_PROMPT,
             "--tools", "",  # no built-in tools: no files, commands or web
             "--strict-mcp-config", "--mcp-config", json.dumps(config),
             "--allowedTools", TOOL_PREFIX + "*", "--permission-mode", "dontAsk",
@@ -198,10 +206,16 @@ class Conversation(QObject):
         return arguments
 
     def send(self, message):
-        program = find_claude()
-        if program is None:
-            self.failed.emit("Claude Code is not installed.")
-            return
+        if self.choice["connection"] == models.CLAUDE:
+            program, arguments = find_claude(), self.command()
+            if program is None:
+                self.failed.emit("Claude Code is not installed.")
+                return
+        else:
+            program = str(Path(sys.executable).with_name("python.exe"))
+            arguments = ["-P", str(PROJECT / "app" / "assistant" / "open_model.py")]
+            message = json.dumps({**self.choice, "system": SYSTEM_PROMPT, "message": message,
+                                  "history": self._history})
         folder = PROJECT / "cache" / "assistant"  # an empty folder with nothing to load
         folder.mkdir(parents=True, exist_ok=True)
         environment = clean_environment()
@@ -214,7 +228,7 @@ class Conversation(QObject):
         process.readyReadStandardError.connect(self._read_errors)
         process.finished.connect(self._ended)
         process.errorOccurred.connect(self._on_error)
-        process.start(program, self.command())
+        process.start(program, arguments)
         process.write(message.encode("utf-8"))
         process.closeWriteChannel()
 
@@ -229,13 +243,13 @@ class Conversation(QObject):
 
     def restart(self):
         self.stop()
-        self._session = None
+        self._session, self._history = None, []
 
     def _on_error(self, error):
         if error == QProcess.ProcessError.FailedToStart:
             self._process.deleteLater()
             self._process = None
-            self.failed.emit("Claude Code could not be started.")
+            self.failed.emit("The program that runs the model could not be started.")
 
     def _read_errors(self):
         self._errors += self._process.readAllStandardError().data()
@@ -275,10 +289,13 @@ class Conversation(QObject):
         self._process = None
         result = self._result
         if result and not result.get("is_error"):
-            self._session = result["session_id"]
+            if "history" in result:
+                self._history = result["history"]
+            else:
+                self._session = result["session_id"]
             self.finished.emit()
             return
         errors = self._errors.decode("utf-8", "replace").strip()
         logging.warning("assistant failed: %s %s", result, errors)
-        detail = (result or {}).get("result") or errors or "Claude stopped unexpectedly."
+        detail = (result or {}).get("result") or errors or "The model stopped unexpectedly."
         self.failed.emit(str(detail)[:400])

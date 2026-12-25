@@ -18,6 +18,7 @@ from pathlib import Path
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 os.environ["REMIXER_PROJECTS"] = tempfile.mkdtemp(prefix="remixer-projects-")  # not the real ones
+os.environ["REMIXER_ASSISTANT_SETTINGS"] = os.path.join(os.environ["REMIXER_PROJECTS"], "assistant.json")
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,7 +38,7 @@ FAKE_CLAUDE = '''
 import json, os, sys, time
 say = lambda **m: print(json.dumps(m), flush=True)
 event = lambda **e: say(type="stream_event", event=e)
-message = sys.stdin.read()
+message = sys.stdin.buffer.read().decode("utf-8")  # whatever language Windows is set to
 if message == "slow":
     time.sleep(60)
 if message == "fail":

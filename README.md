@@ -2,8 +2,8 @@
 
 A Windows desktop app that splits a song into drums, bass, vocals and other (and guitar and
 piano when it hears them),
-lets you change each part, and exports the result. Everything except the
-assistant works offline once set up.
+lets you change each part, and exports the result. Everything works offline
+once set up, except the assistant when it runs on Claude or OpenRouter.
 
 ## Use it
 
@@ -104,9 +104,27 @@ chords, or change single notes. The synth's part and sound are kept in `projects
 
 ## The assistant
 
-Type in the Assistant panel to get ideas, or to have it change and export things for you. It
-needs the internet and [Claude Code](https://code.claude.com), signed in with a Claude account.
-Your messages, the names of songs and tracks, and the control settings are sent to Claude. The audio is not.
+Type in the Assistant panel to get ideas, or to have it change and export things for you.
+Click the model's name at the top of the panel to choose what runs it:
+
+| Choice | Cost | Internet | Tested on this app |
+| --- | --- | --- | --- |
+| **Claude** (Sonnet at first, or Opus, Haiku or Fable), through [Claude Code](https://code.claude.com) signed in with a Claude plan | In your plan | Needed | Yes |
+| **Ollama** on this computer | Free | Not needed | Only with a stand-in, not a real model |
+| **LM Studio** on this computer (load the model with a context length of 16384) | Free | Not needed | Only with a stand-in, not a real model |
+| **OpenRouter**: Gemini, GPT, Grok and others | Paid per question | Needed | Only with a stand-in, not a real account |
+
+Every choice gets the same instructions and the same tools. The app never changes to another model
+by itself: if the chosen one fails, it says so. Changing between two rows of the table starts a new
+conversation.
+
+Paid models are off until you turn them on and set a monthly limit. A request is only sent if the
+most it could cost fits in what is left. The choice, the limit, the spending and any OpenRouter key
+(as plain text) are in `.app-agents/music-remixer.json` in your user folder, so don't share that file.
+
+With Claude or OpenRouter, your messages, the names of songs and tracks, and the control settings
+are sent over the internet. The audio is not. With Ollama or LM Studio nothing leaves the computer.
+Without a graphics card, expect local answers to be slow.
 
 Things to ask it: "analyze my song, is the mix muddy?", "what key and chords is this in?",
 "compare the kick and the bass", "copy the bassline and play it with a different sound",
@@ -139,12 +157,14 @@ After that no internet is needed.
 - `app/engine`: decoding and encoding, separation, effects, mixing, mixer projects, the synth
   (`synth.py` makes the sound, `synth_player.py` plays it live and records)
 - `app/ui`: the window
-- `app/assistant`: running Claude, and the tools it can use
+- `app/assistant`: the choice of model (`models.py`), running Claude (`claude.py`) or another model
+  (`open_model.py`), and the tools they can use
 - `assets`: the icon, and the script that draws it
 - `tests`: `test_pipeline.py` and `test_mixer.py` check the engine, `test_parts.py` checks
   4 and 6 parts and hearing instruments, `test_window.py` and
   `test_mixer_window.py` drive the two views, `test_synth.py` checks the synth (pitch, envelopes,
   recording, MIDI files and its tab), `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude),
+  `test_models.py` checks choosing a model, with stand-ins for Ollama, LM Studio and OpenRouter,
   `test_analysis.py` checks analysis, copying parts and changing them.
   `measure_accuracy.py <songs>` measures accuracy (for songs, split them first).
 

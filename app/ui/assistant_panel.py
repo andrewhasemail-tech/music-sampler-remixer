@@ -4,8 +4,10 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
+from app.assistant import models
 from app.assistant.claude import Account, Conversation
 from app.assistant.tools import Bridge, Tools
+from app.ui.model_dialog import Lookup, ModelDialog
 
 SUGGESTIONS = (
     "Suggest a remix idea",
@@ -64,14 +66,17 @@ ACTIVITY = {
 }
 
 NOTICES = {
-    "checking": ("Checking for Claude…", None),
+    "checking": ("Checking the model…", None),
     "missing": ("The assistant needs Claude Code, which isn't installed. Install it by running "
                 "this in PowerShell, then click Check again:\n\n"
-                "irm https://claude.ai/install.ps1 | iex", "Check again"),
+                "irm https://claude.ai/install.ps1 | iex\n\n"
+                "Or click the model's name above to pick another.", "Check again"),
     "signed_out": ("Sign in with your Claude account to use the assistant. Your browser will "
                    "open, and you only need to do this once.", "Sign in"),
     "signing_in": ("Finish signing in with your browser. If nothing opened, follow the steps in "
                    "the black window.", "Check again"),
+    "not_plan": ("Claude Code is signed in with something other than a Claude plan, which may be "
+                 "billed separately. Sign in with your Claude plan to use it here.", "Sign in"),
 }
 
 
@@ -90,10 +95,18 @@ class AssistantPanel(QFrame):
         self.conversation.finished.connect(self._end_turn)
         self.conversation.failed.connect(self._on_failed)
         self.account = Account(self)
-        self.account.changed.connect(self._set_state)
+        self.account.changed.connect(self._on_account)
+        self._lookup = Lookup(self)  # whether a model other than Claude can be used
+        self._lookup.found.connect(self._on_lookup)
         self._build()
-        self._set_state("checking")
-        QTimer.singleShot(0, self.account.refresh)
+        try:
+            self.conversation.choice = models.choice()
+        except models.ModelError as error:
+            self._set_state("unavailable", str(error))
+        else:
+            self._set_state("checking")
+            QTimer.singleShot(0, self.check_model)
+        self._show_model()
 
     def _build(self):
         self._notice = QLabel(wordWrap=True)
@@ -134,7 +147,15 @@ class AssistantPanel(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(8)
-        layout.addWidget(QLabel("Assistant", objectName="heading"))
+        self._model = QPushButton(objectName="option")
+        self._model.setAccessibleName("Choose the model that runs the assistant")
+        self._model.setToolTip("Choose the model that runs the assistant")
+        self._model.clicked.connect(self._pick_model)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Assistant", objectName="heading"))
+        top.addStretch()
+        top.addWidget(self._model)
+        layout.addLayout(top)
         layout.addWidget(self._notice)
         layout.addWidget(self._fix)
         layout.addWidget(self._scroll, 1)
@@ -142,11 +163,50 @@ class AssistantPanel(QFrame):
         layout.addLayout(entry)
         self.setMinimumHeight(290)
 
-    # ---- is Claude available? ----
+    # ---- which model, and can it be used? ----
 
-    def _set_state(self, state):
+    def _show_model(self):
+        name = self.conversation.choice["model"]
+        if self.conversation.choice["connection"] == models.CLAUDE:
+            name = f"Claude {name.capitalize()}"
+        name = self._model.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 190)
+        self._model.setText(f"{name} ▾")
+
+    def _pick_model(self):
+        if ModelDialog(self).exec():
+            self.use_model(models.choice())
+
+    def use_model(self, choice):
+        before = self.conversation.choice
+        if choice["connection"] != before["connection"]:
+            # Each connection has its own memory of the conversation.
+            self.conversation.restart()
+            if self._list.count() - 1 > len(self._chips):  # there are messages
+                self._bubble("The new model hasn't seen the messages above.", "hint")
+        self.conversation.choice = choice
+        self._show_model()
+        self._set_state("checking")
+        self.check_model()
+
+    def check_model(self):
+        choice = self.conversation.choice
+        connection, model = choice["connection"], choice["model"]
+        if connection == models.CLAUDE:
+            self.account.refresh()
+        else:
+            self._lookup.start(connection, model)
+
+    def _on_account(self, state):
+        if self.conversation.choice["connection"] == models.CLAUDE:
+            self._set_state(state)
+
+    def _on_lookup(self, connection, _found, problem):
+        if self.conversation.choice["connection"] == connection:
+            self._set_state("unavailable" if problem else "ready", problem)
+
+    def _set_state(self, state, problem=""):
         self._state = state
-        text, button = NOTICES.get(state, ("", None))
+        text, button = NOTICES.get(state, (problem, "Check again" if problem else None))
         self._notice.setText(text)
         self._notice.setVisible(bool(text))
         self._fix.setText(button or "")
@@ -154,15 +214,16 @@ class AssistantPanel(QFrame):
         self._update()
 
     def _on_fix(self):
-        if self._state == "signed_out":
+        if self._state in ("signed_out", "not_plan"):
             self.account.sign_in()
             self._set_state("signing_in")
         else:
-            self.account.refresh()
+            self.check_model()
 
     def _update(self):
         ready, busy = self._state == "ready", self.conversation.busy
         self._scroll.setVisible(ready)
+        self._model.setEnabled(not busy)
         self._input.setEnabled(ready)
         self._send.setEnabled(ready)
         self._send.setVisible(not busy)
@@ -218,7 +279,7 @@ class AssistantPanel(QFrame):
     def _on_failed(self, message):
         self._bubble(f"The assistant couldn't answer. {message}", "error")
         self._end_turn()
-        self.account.refresh()  # perhaps the login has ended
+        self.check_model()  # perhaps the login has ended or Ollama was closed
 
     def new_song(self):
         """Start a fresh conversation."""
