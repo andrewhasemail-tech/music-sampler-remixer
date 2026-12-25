@@ -15,6 +15,7 @@ from PySide6.QtNetwork import QHostAddress, QTcpServer
 
 from app.engine import exporting, io, project as edits, separation, synth
 from app.assistant.analysis_tools import CHANGING, LISTENING, AnalysisTools
+from app.assistant.making_tools import HUMMING, MakingTools
 from app.ui import synth_view
 from app.engine.effects import StemSettings
 from app.engine.mixer import channel_gains
@@ -35,7 +36,7 @@ INSTANT = ("get_state", "set_volume", "set_mute", "set_solo", "set_effect", "res
            "set_track_effects", "delete_track", "edit_clip", "set_master", "mixer_playback", "set_mixer_loop", "set_fade",
            "undo_mixer", "get_synth", "set_synth", "make_synth_pattern", "synth_playback",
            "export_synth_midi", *CHANGING)
-SLOW = ("export", "send_to_mixer", "export_mix", "send_synth_to_mixer", *LISTENING)  # these answer later
+SLOW = ("export", "send_to_mixer", "export_mix", "send_synth_to_mixer", *LISTENING, *HUMMING)  # these answer later
 
 
 class ToolError(Exception):
@@ -100,7 +101,7 @@ def _play(player, action, seconds):
             "position_seconds": round(player.position / io.SAMPLE_RATE, 1)}
 
 
-class Tools(AnalysisTools):
+class Tools(AnalysisTools, MakingTools):
     def __init__(self, window):
         self._window = window
 

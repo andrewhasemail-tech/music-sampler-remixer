@@ -17,18 +17,20 @@ import soundfile as sf
 
 from app.engine import project as edits
 from app.engine import transcribe
+from app.engine.guitar import GUITARS, Guitar
 from app.engine.io import SAMPLE_RATE
 from app.engine.synth import (
     FILTERS, LFO_WAVES, PRESET_NAMES, PRESETS, WAVES, Note, Patch, make_pattern, preset,
     quantize, read_midi, render_notes, write_midi)
 from app.engine.synth_player import SynthPlayer
 from app.ui.controls import toggle
+from app.ui.hum_bar import HumBar
 
 SYNTH_COLOR = "#e879f9"
 COPY_COLOR = "#a78bfa"
 SYNTH = "Synth"
 SONG_KIT = "Song's own drums"
-INSTRUMENTS = (SYNTH, *(f"Drums: {name}" for name in transcribe.KITS), f"Drums: {SONG_KIT}")
+INSTRUMENTS = (SYNTH, *GUITARS, *(f"Drums: {name}" for name in transcribe.KITS), f"Drums: {SONG_KIT}")
 MOST_BARS = 256
 SAVED = "synth.json"
 NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -460,6 +462,8 @@ class SynthView(QWidget):
         self.part_name = "Synth part"
         self.instrument = SYNTH
         self.song_kit = {}
+        self.sent_bars = {}     # Mixer track -> the bar its part ends at, without the ringing out
+        self._guitar = None     # the last one used, which keeps the notes it has made
         self.origin = None      # for a reproduced part: the song time (s) of beat 0
         self.linked = {}        # for a reproduced part: its stem, and the Mixer tracks to A/B
         self.octave = 4
@@ -482,7 +486,7 @@ class SynthView(QWidget):
         self.instrument_box = QComboBox()
         self.instrument_box.addItems(INSTRUMENTS)
         self.instrument_box.setAccessibleName("Instrument")
-        self.instrument_box.setToolTip("Play the notes with the synth, or with a drum kit")
+        self.instrument_box.setToolTip("Play the notes with the synth, a guitar or a drum kit")
         self.instrument_box.activated.connect(lambda _i: self.set_instrument(self.instrument_box.currentText()))
         self.grid_box = QComboBox()
         for name, _value in GRIDS:
@@ -568,6 +572,9 @@ class SynthView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
         layout.addLayout(top)
+        self.hum = HumBar(self)
+        self.hum.problem.connect(self.problem)
+        layout.addWidget(self.hum)
         layout.addWidget(scroll, 1)
         layout.addLayout(transport)
         layout.addWidget(self.keyboard)
@@ -595,7 +602,7 @@ class SynthView(QWidget):
         self._changed()
 
     def set_instrument(self, name):
-        """The synth, or one of the drum kits."""
+        """The synth, a guitar, or one of the drum kits."""
         if name not in INSTRUMENTS:
             raise ValueError(f"No instrument called {name}. Choose from: {', '.join(INSTRUMENTS)}")
         kit = None
@@ -608,7 +615,7 @@ class SynthView(QWidget):
         self.player.set_kit(kit)
         self.preset_box.setEnabled(name == SYNTH)
         self.panel.setEnabled(name == SYNTH)
-        self.roll.labels = {} if name == SYNTH else {p: n for p, n in transcribe.DRUM_NAMES.items()}
+        self.roll.labels = dict(transcribe.DRUM_NAMES) if name.startswith("Drums") else {}
         self.roll.update()
         self._changed()
 
@@ -616,6 +623,10 @@ class SynthView(QWidget):
         name = name or self.instrument
         if name == SYNTH:
             return None
+        if name in GUITARS:
+            if self._guitar is None or self._guitar.name != name:
+                self._guitar = Guitar(name)
+            return self._guitar
         if name.endswith(SONG_KIT):
             return self.song_kit
         return transcribe.built_in_kit(name.split(": ", 1)[1])
@@ -760,14 +771,19 @@ class SynthView(QWidget):
         return self.player.playing
 
     def toggle_play(self):
-        if self.player.playing:
+        if self.hum.microphone.recording:
+            self.hum.finish()       # Space ends a hum
+        elif self.player.playing:
             self.stop()
         else:
+            if isinstance(self.kit(), Guitar):
+                self.kit().prepare(self.notes, self.player.rate)
             self.player.play()
             self._timer.start()
             self._update_buttons()
 
     def toggle_record(self):
+        self.hum.cancel()
         if self.player.recording:
             self.stop()
         else:
@@ -812,6 +828,7 @@ class SynthView(QWidget):
         self.setFocus()
 
     def hideEvent(self, event):
+        self.hum.cancel()
         self.stop()
         for pitch in list(self.keyboard.down):
             self.release(pitch)
@@ -845,6 +862,8 @@ class SynthView(QWidget):
         """A function that renders the part as it is now, safe to run in the background."""
         notes, patch, bpm, beats = list(self.notes), self.patch, self.bpm_box.value(), self.bars_box.value() * 4.0
         kit = self.kit()
+        if isinstance(kit, Guitar):
+            return lambda: kit.render(notes, bpm, beats)
         if kit is not None:
             return lambda: transcribe.render_drums(notes, kit, bpm, beats)
         return lambda: render_notes(notes, patch, bpm, beats)
@@ -863,6 +882,7 @@ class SynthView(QWidget):
             (on_failed or self.problem.emit)("There are no notes to send. Play or draw some first.")
             return
         render, bpm = self.renderer(), self.bpm_box.value()
+        beat, bars = 60 / bpm, self.bars_box.value()
         project = self.mixer.project
         origin = self.origin
         if origin is not None:
@@ -870,7 +890,7 @@ class SynthView(QWidget):
         else:
             start, offset = (project.beat_offset if project.bpm > 0 else 0.0), 0.0
         name = f"{self.sound_name} – {self.part_name}"
-        color = COPY_COLOR if origin is not None else SYNTH_COLOR
+        color = COPY_COLOR if self.linked else SYNTH_COLOR
         if replace_copy and self.linked.get("copy"):
             copy = self.linked["copy"]
             try:
@@ -889,6 +909,8 @@ class SynthView(QWidget):
 
         def done():
             made = [t.id for t in self.mixer.project.tracks if t.id not in before]
+            for track in made or [track_id]:
+                self.sent_bars[track] = start / beat / 4 + bars
             if origin is not None and (made or track_id):
                 self.linked["copy"] = made[0] if made else track_id
                 self.ab_button.setVisible(bool(self.linked.get("original")))
@@ -1015,6 +1037,7 @@ class SynthView(QWidget):
 
     def shutdown(self):
         self._save_timer.stop()
+        self.hum.shutdown()
         if self._midi is not None:
             self._midi.close()
         self.player.close()

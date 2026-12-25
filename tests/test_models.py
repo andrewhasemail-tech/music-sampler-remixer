@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 from PySide6.QtWidgets import QApplication
 
 from app.assistant import models
+from app.ui.assistant_panel import ACTIVITY
 from app.ui.main_window import MainWindow
 from app.ui.model_dialog import ModelDialog
 
@@ -174,7 +175,7 @@ def main():
         assert window.mixer.project.master.volume == 0.7
         assert panel._reply_text.strip() == "Done, **70%**."
         assert all(path == called for called, body, _ in calls if body and called != "/api/show")
-        assert len(sent) == 5 and all(len(body["tools"]) == 46 for body in sent)
+        assert len(sent) == 5 and all(len(body["tools"]) == len(ACTIVITY) for body in sent)
         assert sent[0]["messages"][-1] == {"role": "user", "content": "make it quieter — ünïcode"}
         results = [m["content"] for m in sent[-1]["messages"] if m["role"] == "tool"]
         assert "tracks" in results[0] and all("rror" in r or "nknown" in r for r in results[2:]), results

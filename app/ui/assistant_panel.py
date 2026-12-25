@@ -63,6 +63,9 @@ ACTIVITY = {
     "change_rhythm": "Changing the rhythm…",
     "reharmonize_part": "Fitting new chords…",
     "edit_synth_notes": "Changing notes…",
+    "listen_to_hum": "Listening. Follow the Synth tab, then hum…",
+    "play_hum_with": "Playing your hum with another sound…",
+    "write_part": "Writing a part…",
 }
 
 NOTICES = {

@@ -84,6 +84,14 @@ class DrumSampler:
         return out
 
 
+def _sampler(kit, rate):
+    """Plays a drum kit ({midi note: sound}) or a guitar."""
+    if isinstance(kit, dict):
+        return DrumSampler(kit, rate)
+    from app.engine.guitar import GuitarSampler
+    return GuitarSampler(kit, rate)
+
+
 class SynthPlayer:
     """The synth's live side. All public methods are safe to call from the window."""
 
@@ -123,7 +131,7 @@ class SynthPlayer:
                 self.rate = rate
                 self.synth = Synth(self.synth.patch, self.bpm, rate=rate)
                 if self.kit is not None:
-                    self.kit = DrumSampler(self.kit.sounds_at_44k, rate)
+                    self.kit = _sampler(self.kit.sounds_at_44k, rate)
                 self._clicks = (_click(rate, 1600, 0.35), _click(rate, 1000, 0.25))
                 self._schedule()
             self._stream = stream
@@ -155,10 +163,10 @@ class SynthPlayer:
 
     def set_kit(self, kit):
         """Play the notes with drum sounds ({midi note: stereo audio at 44.1 kHz}), or with
-        the synth again when `kit` is None."""
+        the synth again when `kit` is None. A Guitar can take the place of the drum sounds."""
         with self._lock:
             self._source.all_off()
-            self.kit = DrumSampler(kit, self.rate) if kit else None
+            self.kit = _sampler(kit, self.rate) if kit else None
 
     @property
     def _source(self):
