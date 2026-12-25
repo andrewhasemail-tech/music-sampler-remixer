@@ -401,6 +401,11 @@ def check_talking():
     app.processEvents()
 
 
+def forget_projects():
+    """Each section starts with an empty mix, not the one the section before it saved."""
+    shutil.rmtree(WORK / "projects", ignore_errors=True)
+
+
 def main():
     which = sys.argv[1] if len(sys.argv) > 1 else "all"
     if which in ("notes", "all"):
@@ -408,10 +413,13 @@ def main():
         check_guitar()
         check_ending()
     if which in ("window", "all"):
+        forget_projects()
         check_window()
     if which in ("tools", "all"):
+        forget_projects()
         check_tools()
     if which in ("talking", "all"):
+        forget_projects()
         check_talking()
     shutil.rmtree(WORK, ignore_errors=True)
     print("\nALL PASSED")
