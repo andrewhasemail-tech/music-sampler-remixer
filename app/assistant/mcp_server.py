@@ -287,7 +287,7 @@ def set_synth(preset: str | None = None, changes: dict | None = None,
     """Change the synth's sound: start from a preset (by name) and/or change settings, such as
     {"cutoff": 800, "resonance": 0.5, "reverb": 0.3}. Names and ranges are in get_synth. Times
     are seconds, levels 0 to 1, cutoff in Hz, detune in cents. instrument switches between
-    "Synth", guitars and drum kits listed in get_synth (a drum part needs a drum kit)."""
+    "Synth", real instruments (piano, brass, sax, strings…), guitars and drum kits listed in get_synth (a drum part needs a drum kit)."""
     return call("set_synth", preset=preset, changes=changes or {}, instrument=instrument)
 
 
@@ -496,24 +496,20 @@ def edit_synth_notes(add: list[dict] | None = None, remove_from_beat: float | No
                 remove_to_beat=remove_to_beat, replace_all=replace_all)
 
 
-HumSound = Literal["Whatever fits", "Bass", "Guitar", "Distorted guitar", "Power chords", "Lead synth", "Keys",
-                   "Organ", "Strings", "Brass", "Drums"]
-
-
 @server.tool(structured_output=False)
-def listen_to_hum(sound: HumSound = "Whatever fits", tempo: Literal["auto", "follow_me", "count_in"] = "auto",
+def listen_to_hum(sound: str = "Whatever fits", tempo: Literal["auto", "follow_me", "count_in"] = "auto",
                   with_mix: bool = False) -> str:
     """Turn on the microphone and listen to the user hum a tune, sing a riff or beatbox, until
     they go quiet. The notes go into the Synth, played by `sound`, and loop. The app tells the
     user when to start. tempo: auto counts them in when the Mixer has a beat to match and
-    otherwise follows them. with_mix plays the Mixer meanwhile (they need headphones)."""
+    otherwise follows them. sound is "Whatever fits" or any sound write_part takes. with_mix plays the Mixer meanwhile (they need headphones)."""
     return call("listen_to_hum", sound=sound, tempo=tempo, with_mix=with_mix)
 
 
 @server.tool(structured_output=False)
 def play_hum_with(sound: str) -> str:
-    """Play the last hum with another sound, without humming it again: one of listen_to_hum's
-    sounds, or any preset, guitar or drum kit from get_synth."""
+    """Play the last hum with another sound, without humming it again: any
+    sound write_part takes."""
     return call("play_hum_with", sound=sound)
 
 
@@ -541,7 +537,12 @@ def write_part(
     - notes: steps of step_beats beats each, such as "A2 - . A3 C3 - E3 .": a note name starts a
       note, - holds it, . rests, + joins notes (C4+E4), ! accents. Repeats to fill the bars.
     sound: a preset (Fat Bass, 808 Sub, Acid Line, Warm Pad, Strings, Super Lead, Square Lead,
-    Pluck, Electric Keys, Organ, Phaser Organ, Brass, Bell, Chiptune), a guitar (Guitar: Clean, Guitar:
+    Pluck, Electric Keys, Organ, Phaser Organ, Brass, Bell, Chiptune), a real
+    instrument (Piano: Clean, Piano: Honky-tonk, Electric piano: Clean, Trumpet: Clean, Trumpet: Muted,
+    Trombone: Clean, French horn: Clean, Tuba: Clean, Brass section: Clean, Alto sax: Clean, Tenor sax: Clean,
+    Baritone sax: Clean, Flute: Clean, Clarinet: Clean, Oboe: Clean, Violin: Clean, Cello: Clean,
+    String section: Clean, Double bass: Clean; prefer these when a real
+    instrument is asked for), a guitar (Guitar: Clean, Guitar:
     Distorted, Guitar: Power chords, Guitar: Plucked bass) or, for drums, Drums: 808, Drums:
     Acoustic-ish or Drums: Electro. bpm is only for the first part: later parts use the mix's.
     replace_track rewrites the part on that track id instead of adding a track."""

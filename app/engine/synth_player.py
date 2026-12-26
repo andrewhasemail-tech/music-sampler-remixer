@@ -85,11 +85,10 @@ class DrumSampler:
 
 
 def _sampler(kit, rate):
-    """Plays a drum kit ({midi note: sound}) or a guitar."""
+    """Plays a drum kit ({midi note: sound}), a guitar or a recorded instrument."""
     if isinstance(kit, dict):
         return DrumSampler(kit, rate)
-    from app.engine.guitar import GuitarSampler
-    return GuitarSampler(kit, rate)
+    return kit.sampler(rate)
 
 
 class SynthPlayer:
@@ -163,7 +162,7 @@ class SynthPlayer:
 
     def set_kit(self, kit):
         """Play the notes with drum sounds ({midi note: stereo audio at 44.1 kHz}), or with
-        the synth again when `kit` is None. A Guitar can take the place of the drum sounds."""
+        the synth again when `kit` is None. A Guitar or a Recorded instrument can take the place of the drum sounds."""
         with self._lock:
             self._source.all_off()
             self.kit = _sampler(kit, self.rate) if kit else None

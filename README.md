@@ -103,8 +103,9 @@ The **Synth** tab is a synthesizer for making your own parts.
 
   ![Humming a riff](docs/screenshot-hum.png)
 - **MIDI…** saves the notes as a `.mid` file for other music software, or opens one.
-- **Instrument**: the synth, a guitar (clean, distorted, power chords or plucked bass), or a drum kit (808, Acoustic-ish, Electro, or the song's own drums
-  cut from a split song).
+- **Instrument** (the first button): the synth, or an instrument sorted by type: piano, brass (trumpet,
+  trombone, French horn, tuba…), saxophone, woodwind, strings, guitar, bass or drums, each with its versions,
+  such as clean or muted. **Play it with**, beside **Hum it**, has the same types.
 - **Copy a part…** listens to one part of the split song (bass, vocals, guitar, drums…), writes
   its notes on the song's beat, picks a sound close to it, and puts the copy on a Mixer track
   lined up under the original. **A/B** switches between hearing the original and the copy. The
@@ -197,7 +198,8 @@ After that no internet is needed.
 ## Code
 
 - `app/engine`: decoding and encoding, separation, effects, mixing, mixer projects, the synth
-  (`synth.py` makes the sound, `synth_player.py` plays it live and records)
+  (`synth.py` makes the sound, `recorded.py` plays piano, brass, sax, woodwinds and strings from the recordings in the pretty-midi
+  package's TimGM6mb sound bank, GPL-2, `synth_player.py` plays live and records)
 - `app/ui`: the window
 - `app/updater.py`: finding and installing new versions (its log is `logs/update.log`)
 - `app/assistant`: the choice of model (`models.py`), running Claude (`claude.py`) or another model
@@ -208,7 +210,7 @@ After that no internet is needed.
   `test_mixer_window.py` drive the two views, `test_synth.py` checks the synth (pitch, envelopes,
   recording, MIDI files and its tab), `test_assistant.py` checks the assistant's tools (add `--live` to also ask Claude),
   `test_models.py` checks choosing a model, with stand-ins for Ollama, LM Studio and OpenRouter,
-  `test_humming.py` checks humming, guitars and talking with made-up voices,
+  `test_humming.py` checks humming, guitars and talking with made-up voices, `test_instruments.py` the real instruments,
   `test_updater.py` and `test_update_button.py` check updating, with a made-up GitHub,
   `test_analysis.py` checks analysis, copying parts and changing them.
   `measure_accuracy.py <songs>` measures accuracy (for songs, split them first).

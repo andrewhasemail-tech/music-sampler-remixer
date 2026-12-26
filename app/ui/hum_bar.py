@@ -10,40 +10,40 @@ from app.engine import humming, transcribe
 from app.engine.guitar import GUITARS
 from app.engine.io import SAMPLE_RATE, AudioError
 from app.engine.microphone import Microphone
+from app.engine.recorded import RECORDED, home
 from app.engine.synth import PRESET_NAMES
 from app.ui.controls import toggle
+from app.ui.instrument_picker import DRUM_KITS, FAMILIES, InstrumentPicker
 from app.ui.workers import Task
 
 SYNTH = "Synth"
 DRUMS = "Drums: Acoustic-ish"
-# What to play the hum with: (name shown, melody or drums, preset or instrument, range)
-SOUNDS = (
-    ("Whatever fits", "auto", None, None),
-    ("Bass", "melody", "Fat Bass", "bass"),
-    ("Guitar", "melody", "Guitar: Clean", "guitar"),
-    ("Distorted guitar", "melody", "Guitar: Distorted", "guitar"),
-    ("Power chords", "melody", "Guitar: Power chords", "bass"),
-    ("Lead synth", "melody", "Super Lead", "lead"),
-    ("Keys", "melody", "Electric Keys", "keys"),
-    ("Organ", "melody", "Organ", "keys"),
-    ("Strings", "melody", "Strings", "keys"),
-    ("Brass", "melody", "Brass", "keys"),
-    ("Drums", "drums", DRUMS, None),
-)
+FITS = "Whatever fits"
+# What to play the hum with, by type of instrument: (name shown, preset or instrument)
+SOUNDS = (("", ((FITS, None),)), *FAMILIES, ("Synths", (
+    ("Lead synth", "Super Lead"), ("Synth keys", "Electric Keys"), ("Organ", "Organ"), ("Synth strings", "Strings"),
+    ("Synth brass", "Brass"), ("Synth bass", "Fat Bass"))), ("Drums", DRUM_KITS))
+SHOWN = {name: sound for _family, names in SOUNDS for name, sound in names}
+# Names people and the assistant may also use.
+ALSO = {"Bass": "Fat Bass", "Guitar": "Guitar: Clean", "Keys": "Electric Keys", "Piano": "Piano: Clean", "Drums": DRUMS,
+        "Trumpet": "Trumpet: Clean", "Tuba": "Tuba: Clean", "French horn": "French horn: Clean"}
 BASSES = ("Fat Bass", "808 Sub", "Acid Line", "Guitar: Plucked bass", "Guitar: Power chords")
 AUTO, FREE, CLICK = "Tempo: auto", "Follow my tempo", "Count me in"
 
 
 def sound_for(name):
-    """(melody/drums/auto, preset or instrument, range) for a name from the list, a synth preset,
-    a guitar or a drum kit."""
-    for shown, kind, sound, home in SOUNDS:
-        if name in (shown, None):
-            return kind, sound, home
-    if name.startswith("Drums: "):
-        return "drums", name, None
-    if name in GUITARS or name in PRESET_NAMES:
-        return "melody", name, ("bass" if name in BASSES else "guitar" if name in GUITARS else "keys")
+    """(melody/drums/auto, preset or instrument, the middle of its range as a MIDI note) for a name
+    from the list, a synth preset, an instrument or a drum kit."""
+    if name in (None, FITS):
+        return "auto", None, None
+    sound = SHOWN.get(name) or ALSO.get(name, name)
+    if sound.startswith("Drums: "):
+        return "drums", sound, None
+    if sound in RECORDED:
+        return "melody", sound, home(sound)
+    if sound in GUITARS or sound in PRESET_NAMES:
+        middle = "bass" if sound in BASSES else "guitar" if sound in GUITARS else "lead" if sound == "Super Lead" else "keys"
+        return "melody", sound, humming.HOMES[middle]
     raise ValueError(f"There is no sound called {name}.")
 
 
@@ -68,11 +68,10 @@ class HumBar(QFrame):
         self.button = QPushButton("● Hum it", objectName="record")
         self.button.setToolTip("Hum a tune, sing a riff or beatbox, then stop. It plays back as an instrument.")
         self.button.clicked.connect(self.toggle)
-        self.sound_box = QComboBox()
-        self.sound_box.addItems([name for name, *_ in SOUNDS])
+        self.sound_box = InstrumentPicker(SOUNDS)
         self.sound_box.setAccessibleName("Play my hum with")
         self.sound_box.setToolTip("What plays your hum. Change it afterwards to hear the same hum with another sound.")
-        self.sound_box.activated.connect(lambda _i: self.again())
+        self.sound_box.activated.connect(lambda _name: self.again())
         self.tempo_box = QComboBox()
         self.tempo_box.addItems((AUTO, FREE, CLICK))
         self.tempo_box.setAccessibleName("Tempo of the hum")
@@ -279,15 +278,15 @@ class HumBar(QFrame):
             return
         bpm = self.view.mixer.project.bpm if self._match_mixer() else None
         self.audio, self._how = audio, (bpm, None, None)
-        self.again(sound or SOUNDS[0][0], on_done, on_failed)
+        self.again(sound or FITS, on_done, on_failed)
 
     def _understand(self):
-        kind, _sound, home = sound_for(self._sound)
+        kind, _sound, middle = sound_for(self._sound)
         bpm, first_beat, _origin = self._how
         audio, rate = self.audio, self.microphone.rate
         self.status.setText("Working out the notes…")
         self.button.setEnabled(False)
-        task = Task(self, lambda: humming.listen(audio, kind, bpm, rate, humming.HOMES.get(home), first_beat))
+        task = Task(self, lambda: humming.listen(audio, kind, bpm, rate, middle, first_beat))
         task.succeeded.connect(self._place)
         task.failed.connect(self._not_heard)
         task.start()
@@ -315,7 +314,7 @@ class HumBar(QFrame):
         view.bars_box.setValue(humming.bars(heard.notes))
         view.origin = self._how[2]
         view.part_name = "hummed part"
-        if self._sound in [name for name, *_ in SOUNDS]:
+        if self._sound in SHOWN:
             self.sound_box.setCurrentText(self._sound)
         view.show_notes()
         text = self._describe(heard)

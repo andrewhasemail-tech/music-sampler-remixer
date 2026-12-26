@@ -6,6 +6,7 @@ from dataclasses import replace
 
 from app.engine import synth, writing
 from app.engine.guitar import GUITARS
+from app.engine.recorded import RECORDED
 from app.ui import hum_bar, synth_view
 
 HUMMING = ("listen_to_hum", "play_hum_with", "write_part")   # these answer later
@@ -80,7 +81,7 @@ class MakingTools:
             raise self._error("Drums need a drum kit as their sound, such as Drums: 808, and other parts mustn't use one.")
         if sound not in synth.PRESET_NAMES and sound not in synth_view.INSTRUMENTS:
             raise self._error(f"There is no sound called {sound}. Use a preset ({', '.join(synth.PRESET_NAMES)}), "
-                              f"{', '.join(GUITARS)} or a drum kit.")
+                              f"{', '.join((*RECORDED, *GUITARS))} or a drum kit.")
         view.stop()
         view.unlink()
         if sound in synth.PRESET_NAMES:

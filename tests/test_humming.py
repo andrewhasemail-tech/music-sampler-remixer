@@ -209,7 +209,7 @@ def check_window():
     passed(f"hum, go quiet, and it plays as a guitar by itself ({bar.status.text()})")
 
     before = [n.start for n in view.notes]
-    bar.sound_box.setCurrentText("Bass")
+    bar.sound_box.setCurrentText("Synth bass")
     bar.again()
     wait(lambda: len(placed) == 2)
     assert view.instrument == "Synth" and view.patch.name == "Fat Bass" and [n.start for n in view.notes] == before

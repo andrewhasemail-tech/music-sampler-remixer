@@ -101,6 +101,9 @@ class Guitar:
         for pitch in {n.pitch for n in notes}:
             self.sound(pitch, rate)
 
+    def sampler(self, rate):
+        return GuitarSampler(self, rate)
+
     def render(self, notes, bpm, beats=None, tail=1.0):
         """Play notes, as stereo audio from beat 0."""
         beat = 60 / bpm

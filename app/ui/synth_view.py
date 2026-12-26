@@ -3,6 +3,7 @@ piano roll, change the sound, and send the part to the Mixer."""
 
 import json
 import os
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -19,18 +20,22 @@ from app.engine import project as edits
 from app.engine import transcribe
 from app.engine.guitar import GUITARS, Guitar
 from app.engine.io import SAMPLE_RATE
+from app.engine.recorded import RECORDED, Recorded, home
 from app.engine.synth import (
     FILTERS, LFO_WAVES, PRESET_NAMES, PRESETS, WAVES, Note, Patch, make_pattern, preset,
     quantize, read_midi, render_notes, write_midi)
 from app.engine.synth_player import SynthPlayer
 from app.ui.controls import toggle
 from app.ui.hum_bar import HumBar
+from app.ui.instrument_picker import DRUM_KITS, FAMILIES, InstrumentPicker
 
 SYNTH_COLOR = "#e879f9"
 COPY_COLOR = "#a78bfa"
 SYNTH = "Synth"
 SONG_KIT = "Song's own drums"
-INSTRUMENTS = (SYNTH, *GUITARS, *(f"Drums: {name}" for name in transcribe.KITS), f"Drums: {SONG_KIT}")
+DRUMS = (*(f"Drums: {name}" for name in transcribe.KITS), f"Drums: {SONG_KIT}")
+INSTRUMENTS = (SYNTH, *RECORDED, *GUITARS, *DRUMS)
+PICKS = (("", (("Synth sounds", SYNTH),)), *FAMILIES, ("Drums", (*DRUM_KITS, (SONG_KIT, f"Drums: {SONG_KIT}"))))
 MOST_BARS = 256
 SAVED = "synth.json"
 NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
@@ -464,7 +469,7 @@ class SynthView(QWidget):
         self.instrument = SYNTH
         self.song_kit = {}
         self.sent_bars = {}     # Mixer track -> the bar its part ends at, without the ringing out
-        self._guitar = None     # the last one used, which keeps the notes it has made
+        self._played = None     # the last guitar or recorded instrument used, which keeps the notes it has made
         self.origin = None      # for a reproduced part: the song time (s) of beat 0
         self.linked = {}        # for a reproduced part: its stem, and the Mixer tracks to A/B
         self.octave = 4
@@ -484,11 +489,10 @@ class SynthView(QWidget):
         self.bars_box = QSpinBox(minimum=1, maximum=MOST_BARS, value=4, suffix=" bars")
         self.bars_box.setAccessibleName("Length of the part")
         self.bars_box.valueChanged.connect(self._on_bars)
-        self.instrument_box = QComboBox()
-        self.instrument_box.addItems(INSTRUMENTS)
+        self.instrument_box = InstrumentPicker(PICKS)
         self.instrument_box.setAccessibleName("Instrument")
-        self.instrument_box.setToolTip("Play the notes with the synth, a guitar or a drum kit")
-        self.instrument_box.activated.connect(lambda _i: self.set_instrument(self.instrument_box.currentText()))
+        self.instrument_box.setToolTip("What plays the notes, sorted by type of instrument")
+        self.instrument_box.activated.connect(lambda _name: self._pick_instrument())
         self.grid_box = QComboBox()
         for name, _value in GRIDS:
             self.grid_box.addItem(name)
@@ -602,8 +606,15 @@ class SynthView(QWidget):
             self.preset_box.setCurrentText(patch.name)
         self._changed()
 
+    def _pick_instrument(self):
+        try:
+            self.set_instrument(self.instrument_box.sound)
+        except ValueError as error:
+            self.instrument_box.show_sound(self.instrument)
+            self.problem.emit(str(error))
+
     def set_instrument(self, name):
-        """The synth, a guitar, or one of the drum kits."""
+        """The synth, a recorded instrument, a guitar, or one of the drum kits."""
         if name not in INSTRUMENTS:
             raise ValueError(f"No instrument called {name}. Choose from: {', '.join(INSTRUMENTS)}")
         kit = None
@@ -612,22 +623,32 @@ class SynthView(QWidget):
             if not kit:
                 raise ValueError("There's no drum kit from a song yet. Copy a song's drums first.")
         self.instrument = name
-        self.instrument_box.setCurrentText(name)
+        self.instrument_box.show_sound(name)
         self.player.set_kit(kit)
+        if name in RECORDED:       # have the usual notes ready, so that the keys answer at once
+            middle, rate = home(name), self.player.rate
+            pitches = sorted(range(middle - 12, middle + 13), key=lambda pitch: abs(pitch - middle))
+            threading.Thread(target=lambda: self._make_ahead(kit, pitches, rate), daemon=True).start()
         self.preset_box.setEnabled(name == SYNTH)
         self.panel.setEnabled(name == SYNTH)
         self.roll.labels = dict(transcribe.DRUM_NAMES) if name.startswith("Drums") else {}
         self.roll.update()
         self._changed()
 
+    def _make_ahead(self, instrument, pitches, rate):
+        for pitch in pitches:
+            if self._played is not instrument:
+                return
+            instrument.sound(pitch, rate)
+
     def kit(self, name=None):
         name = name or self.instrument
         if name == SYNTH:
             return None
-        if name in GUITARS:
-            if self._guitar is None or self._guitar.name != name:
-                self._guitar = Guitar(name)
-            return self._guitar
+        if name in GUITARS or name in RECORDED:
+            if self._played is None or self._played.name != name:
+                self._played = Guitar(name) if name in GUITARS else Recorded(name)
+            return self._played
         if name.endswith(SONG_KIT):
             return self.song_kit
         return transcribe.built_in_kit(name.split(": ", 1)[1])
@@ -777,7 +798,7 @@ class SynthView(QWidget):
         elif self.player.playing:
             self.stop()
         else:
-            if isinstance(self.kit(), Guitar):
+            if self.instrument in GUITARS or self.instrument in RECORDED:
                 self.kit().prepare(self.notes, self.player.rate)
             self.player.play()
             self._timer.start()
@@ -863,7 +884,7 @@ class SynthView(QWidget):
         """A function that renders the part as it is now, safe to run in the background."""
         notes, patch, bpm, beats = list(self.notes), self.patch, self.bpm_box.value(), self.bars_box.value() * 4.0
         kit = self.kit()
-        if isinstance(kit, Guitar):
+        if self.instrument in GUITARS or self.instrument in RECORDED:
             return lambda: kit.render(notes, bpm, beats)
         if kit is not None:
             return lambda: transcribe.render_drums(notes, kit, bpm, beats)
