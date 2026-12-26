@@ -51,13 +51,7 @@ class Output:
         self._close()
         if self.position >= self.length:
             self.position = 0
-        # Re-reading the device list lets newly connected headphones work.
-        for listener in Output.restarting:
-            listener(True)
-        sd._terminate()
-        sd._initialize()
-        for listener in Output.restarting:
-            listener(False)
+        restart_sound_system()      # so newly connected headphones work
         self._stream = sd.OutputStream(
             samplerate=SAMPLE_RATE, channels=2, dtype="float32",
             latency="high", callback=self._callback)
@@ -90,6 +84,28 @@ class Output:
     def _fill(self, out):
         """Write sound to `out` and move on. Returns False at the end."""
         raise NotImplementedError
+
+
+def restart_sound_system():
+    """Read the list of sound devices again. Nothing from an Output may be playing."""
+    for listener in Output.restarting:
+        listener(True)
+    sd._terminate()
+    sd._initialize()
+    for listener in Output.restarting:
+        listener(False)
+
+
+def follow_device():
+    """Move whatever is playing to the device Windows plays to now, from where it was."""
+    active = Output._active
+    if active is not None and active.playing:
+        active.pause()
+        active.play()
+    else:
+        if active is not None:
+            active._close()
+        restart_sound_system()
 
 
 class Player(Output):

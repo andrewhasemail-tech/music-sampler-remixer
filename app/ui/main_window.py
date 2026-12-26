@@ -28,6 +28,7 @@ from app.ui.session import MixerSession
 from app.ui.style import STEM_COLORS
 from app.ui import reproduce, sources
 from app.ui.analysis_panel import AnalysisPanel
+from app.ui.sound_device import SoundDevice
 from app.ui.synth_view import SynthView
 from app.ui.track_row import TrackRow
 from app.ui.update_button import UpdateButton
@@ -217,6 +218,10 @@ class MainWindow(QMainWindow):
         self._analysis_page = None   # the page whose analysis is showing
         self.mixer_view.analyze_requested.connect(lambda: self.analyze("mix"))
         self.assistant = AssistantPanel(self)
+        self.sound_device = SoundDevice(
+            lambda: self.synth.hum.microphone.recording or self.assistant.talk.microphone.recording, self)
+        self.sound_device.moved.connect(lambda name: self._toast.say(f"Sound now plays on {name}."))
+        self.sound_device.failed.connect(self._toast.say)
         side = QWidget(objectName="plain")
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
@@ -792,6 +797,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         self.hide()  # work that is still running may take a moment to finish
+        self.sound_device.shutdown()
         self.mixer.shutdown()
         self.synth.shutdown()
         self.assistant.shutdown()
